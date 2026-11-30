@@ -1152,7 +1152,7 @@ async function zdOk(){
   if(!rows.length){toast('Bitte mindestens eine Person mit Karte eintragen.');return;}
   const sum=rows.reduce((s,r)=>s+r.anzahl,0);
   if(sum!==z.n&&!confirm('Verteilt sind '+sum+' Karte(n), der HSV hat '+z.n+' zugeteilt. Trotzdem speichern?'))return;
-  const{data:bew}=await sb.from('hsv_bewerbungen').select('spiel_api_id').eq('id',z.bewId).single();
+  const{data:bew}=await sb.from('hsv_bewerbungen').select('spiel_api_id,gegner,datum_text').eq('id',z.bewId).single();
   // 1. Historie zuerst: schlaegt das fehl (z.B. SQL-Migration fehlt), wird noch nichts veraendert
   const{error:hErr}=await sb.from('karten_historie').insert(rows.map(r=>({
     bewerbung_id:String(z.bewId),spiel_api_id:bew&&bew.spiel_api_id?String(bew.spiel_api_id):null,
@@ -1167,6 +1167,38 @@ async function zdOk(){
     await sb.from('mitglieder').update({[kartenFeld]:(m[kartenFeld]||0)+proMitglied[mid],karten_count:(m.karten_count||0)+proMitglied[mid]}).eq('id',mid);
   }
   await sb.from('hsv_bewerbungen').update({karten_zugeteilt:z.n,status:'zugeteilt',vorschlag:null}).eq('id',z.bewId);
+  // 3. Mails: Empfaenger, Abgebende und Personen aus der Bewerbung ohne Karte
+  try{
+    const gegner=(bew&&bew.gegner)||'';
+    const mailHtml=(m,inhalt)=>`<div style="font-family:sans-serif;max-width:480px;margin:0 auto"><div style="background:#0046AD;padding:20px;border-bottom:4px solid #CC0000"><h1 style="color:#fff;font-size:20px;margin:0">OFC Kirschkrieger</h1></div><div style="padding:24px"><p>Hallo <strong>${displayName(m)}</strong>,</p>${inhalt}<p style="font-size:13px;color:#495057">${(bew&&bew.datum_text)||''}</p></div><div style="background:#0d0d0d;padding:14px;text-align:center"><p style="color:#adb5bd;font-size:12px;margin:0">OFC Kirschkrieger</p></div></div>`;
+    const nm=id=>{const x=allMembers.find(y=>y.id===id);return x?displayName(x):'?';};
+    const{data:sponM}=await sb.from('hsv_sponsoring').select('mitglied_id').eq('bewerbung_id',z.bewId);
+    const sponIds=new Set((sponM||[]).map(s=>s.mitglied_id));
+    const empf={};
+    rows.forEach(r=>{const e=empf[r.mitglied_id]=empf[r.mitglied_id]||{anzahl:0,von:new Set()};e.anzahl+=r.anzahl;if(r.von)e.von.add(r.von);});
+    const geber={};
+    rows.forEach(r=>{if(r.von){(geber[r.von]=geber[r.von]||new Set()).add(r.mitglied_id);}});
+    const betreffBasis='OFC Kirschkrieger – Zuteilung: HSV vs. '+gegner;
+    for(const mid of Object.keys(empf)){
+      const m=allMembers.find(x=>x.id===mid);if(!m||!m.email)continue;
+      const e=empf[mid];
+      const vonTxt=e.von.size?' (übernommen von '+[...e.von].map(nm).join(', ')+')':'';
+      const vvkTxt=sponIds.has(mid)
+        ?'<p style="margin:12px 0;color:#842029;font-weight:500">Deine Mitgliedsnummer war Teil der Bewerbung – bitte keine zusätzliche Karte über den Mitglieder-VVK kaufen.</p>'
+        :'<p style="margin:12px 0">Falls du weitere Karten brauchst, kannst du zusätzlich selbst über den VVK kaufen.</p>';
+      await queueMail(m.email,betreffBasis,mailHtml(m,`<p style="margin:12px 0">Der HSV hat zugeteilt: Du hast <strong>${e.anzahl} Karte${e.anzahl>1?'n':''}</strong> für <strong>HSV vs. ${gegner}</strong> erhalten${vonTxt}!</p>${vvkTxt}`));
+    }
+    for(const gid of Object.keys(geber)){
+      if(empf[gid])continue;
+      const m=allMembers.find(x=>x.id===gid);if(!m||!m.email)continue;
+      await queueMail(m.email,betreffBasis,mailHtml(m,`<p style="margin:12px 0">Deine Karte für <strong>HSV vs. ${gegner}</strong> wurde an <strong>${[...geber[gid]].map(nm).join(', ')}</strong> weitergegeben.</p><p style="margin:12px 0;color:#842029;font-weight:500">Deine Mitgliedsnummer war Teil der Bewerbung – bitte keine Karte über den Mitglieder-VVK kaufen.</p>`));
+    }
+    for(const sid of sponIds){
+      if(empf[sid]||geber[sid])continue;
+      const m=allMembers.find(x=>x.id===sid);if(!m||!m.email)continue;
+      await queueMail(m.email,betreffBasis,mailHtml(m,`<p style="margin:12px 0">Der HSV hat für <strong>HSV vs. ${gegner}</strong> nur ${z.n} Karte${z.n===1?'':'n'} zugeteilt. Du hast diesmal <strong>keine Karte</strong> aus der Bewerbung erhalten.</p><p style="margin:12px 0">Deine Mitgliedsnummer war Teil der Bewerbung. Bitte melde dich kurz beim OFC-Team, bevor du selbst eine Karte über den VVK kaufst.</p>`));
+    }
+  }catch(e){console.error('Zuteilungs-Mails Fehler',e);}
   const bewId=z.bewId,n=z.n;
   zdCancel();
   await loadMembers();
