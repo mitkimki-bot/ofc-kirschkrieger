@@ -368,6 +368,7 @@ body{font-family:'Inter',sans-serif;background:var(--g100);color:var(--g900);min
       <div class="metrics-grid" id="stats-metrics"></div>
       <div class="section-heading" style="margin-top:8px">Kartenverteilung</div>
       <div id="stats-members"></div>
+      <div id="stats-spiele" style="margin-top:20px"></div>
     </div>
 
     <!-- INFO & REGELN -->
@@ -1081,26 +1082,98 @@ async function speichereZuteilung(bewId){
   // Kartenzaehler erst jetzt erhoehen: nur fuer Personen, die wirklich Karten vom HSV ueber den OFC bekommen.
   // Basis ist der gespeicherte Vorschlag; hat der HSV weniger zugeteilt, werden die spaeteren
   // (niedriger priorisierten) Eintraege zuerst gekuerzt.
-  const{data:bewZ}=await sb.from('hsv_bewerbungen').select('vorschlag,heimspiel').eq('id',bewId).single();
+  const{data:bewZ}=await sb.from('hsv_bewerbungen').select('vorschlag,heimspiel,gegner').eq('id',bewId).single();
   const vor=(bewZ&&Array.isArray(bewZ.vorschlag))?bewZ.vorschlag:[];
-  if(vor.length){
-    let rest=n;const finalZ=[];
-    for(const v of vor){const a=Math.min(v.anzahl,rest);if(a>0){finalZ.push({mitglied_id:v.mitglied_id,anzahl:a});rest-=a;}}
-    const zeilen=finalZ.map(z=>{const m=allMembers.find(x=>x.id===z.mitglied_id);return (m?displayName(m):'?')+': '+z.anzahl;}).join('\n');
-    if(!confirm('HSV hat '+n+' Karte(n) zugeteilt. Diese werden den Kartenzählern gutgeschrieben:\n\n'+(zeilen||'(niemand)')+'\n\nFortfahren?'))return;
-    const kartenFeld=bewZ.heimspiel?'karten_count_heim':'karten_count_auswaerts';
-    for(const z of finalZ){
-      const m=allMembers.find(x=>x.id===z.mitglied_id);
-      if(!m)continue;
-      await sb.from('mitglieder').update({[kartenFeld]:(m[kartenFeld]||0)+z.anzahl,karten_count:(m.karten_count||0)+z.anzahl}).eq('id',z.mitglied_id);
-    }
+  // Startwerte: gespeicherter Vorschlag, gekuerzt auf die vom HSV zugeteilte Anzahl (spaetere = niedrigere Prioritaet zuerst)
+  let rest=n;const rows=[];
+  for(const v of vor){const a=Math.min(v.anzahl,rest);if(a>0){rows.push({mitglied_id:v.mitglied_id,anzahl:a,von:'',neu:false});rest-=a;}}
+  zeigeZuteilungsDialog(bewId,n,rows,!!(bewZ&&bewZ.heimspiel),(bewZ&&bewZ.gegner)||'');
+}
+
+// ── Dialog: wer hat die Karten vom HSV WIRKLICH bekommen? (Abweichung vom Vorschlag, Weitergabe an andere) ──
+function zeigeZuteilungsDialog(bewId,n,rows,heimspiel,gegner){
+  window._zd={bewId,n,heimspiel,gegner,state:rows};
+  const old=document.getElementById('zut-dialog');if(old)old.remove();
+  const div=document.createElement('div');
+  div.id='zut-dialog';
+  div.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow:auto';
+  document.body.appendChild(div);
+  zdRender();
+}
+function zdMitgliedOptionen(sel,leerText){
+  const mem=allMembers.filter(m=>m.status!=='ausstehend').slice().sort((a,b)=>displayName(a).localeCompare(displayName(b)));
+  return '<option value="">'+leerText+'</option>'+mem.map(m=>'<option value="'+m.id+'"'+(m.id===sel?' selected':'')+'>'+displayName(m)+'</option>').join('');
+}
+function zdSync(){
+  const z=window._zd;if(!z)return;
+  z.state.forEach((r,i)=>{
+    const a=document.getElementById('zd-a-'+i),v=document.getElementById('zd-v-'+i),m=document.getElementById('zd-m-'+i);
+    if(a)r.anzahl=parseInt(a.value)||0;
+    if(v)r.von=v.value;
+    if(m)r.mitglied_id=m.value;
+  });
+}
+function zdSumme(){
+  zdSync();
+  const z=window._zd;
+  const s=z.state.reduce((x,r)=>x+(r.mitglied_id&&r.anzahl>0?r.anzahl:0),0);
+  const el=document.getElementById('zd-summe');
+  if(el)el.innerHTML='Verteilt: <strong>'+s+'</strong> von '+z.n+' vom HSV zugeteilten Karten'+(s===z.n?' ✓':' <span style="color:#CC0000;font-weight:600">– Summe passt nicht</span>');
+}
+function zdRender(){
+  const z=window._zd;const div=document.getElementById('zut-dialog');if(!z||!div)return;
+  let h='<div style="background:#fff;border-radius:12px;padding:20px;max-width:560px;width:100%;box-shadow:0 8px 32px rgba(0,0,0,.2)">';
+  h+='<div style="font-size:15px;font-weight:600;margin-bottom:4px">HSV hat '+z.n+' Karte'+(z.n===1?'':'n')+' zugeteilt'+(z.gegner?' – '+z.gegner:'')+'</div>';
+  h+='<div style="font-size:12px;color:#6c757d;margin-bottom:12px">Wer hat die Karten wirklich bekommen? Die Zeilen sind aus dem Vorschlag vorbelegt. Hat jemand seine Karte an eine andere Person weitergegeben, trage diese Person ein und wähle bei „übernommen von“ den Abgebenden (dessen Mitgliedsnummer war in der Bewerbung). Gezählt wird nur beim Empfänger.</div>';
+  z.state.forEach((r,i)=>{
+    const m=allMembers.find(x=>x.id===r.mitglied_id);
+    h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px;background:var(--g50);border-radius:6px;margin-bottom:6px">';
+    if(r.neu)h+='<select id="zd-m-'+i+'" onchange="zdSumme()" style="flex:1;min-width:140px;padding:6px;border:1.5px solid var(--g300);border-radius:6px;font-size:13px">'+zdMitgliedOptionen(r.mitglied_id,'– Person wählen –')+'</select>';
+    else h+='<div style="flex:1;min-width:140px;font-size:13px"><strong>'+(m?displayName(m):'?')+'</strong></div>';
+    h+='<input type="number" id="zd-a-'+i+'" value="'+r.anzahl+'" min="0" max="10" oninput="zdSumme()" style="width:56px;padding:6px;border:1.5px solid var(--g300);border-radius:6px;font-size:13px;text-align:center">';
+    h+='<select id="zd-v-'+i+'" style="min-width:150px;padding:6px;border:1.5px solid var(--g300);border-radius:6px;font-size:12px">'+zdMitgliedOptionen(r.von,'übernommen von: –')+'</select>';
+    h+='<a href="#" title="Zeile entfernen" style="color:#CC0000;text-decoration:none;font-weight:700" onclick="zdRemove('+i+');return false;">✕</a>';
+    h+='</div>';
+  });
+  h+='<button class="btn btn-sm" onclick="zdAdd()" style="margin-top:4px">+ Person hinzufügen</button>';
+  h+='<div id="zd-summe" style="margin-top:12px;padding:10px;background:#fff3cd;border-radius:6px;font-size:12px"></div>';
+  h+='<div style="display:flex;gap:8px;margin-top:14px"><button class="btn btn-green" onclick="zdOk()">Zuteilung speichern</button><button class="btn" onclick="zdCancel()">Abbrechen</button></div>';
+  h+='</div>';
+  div.innerHTML=h;
+  zdSumme();
+}
+function zdAdd(){zdSync();window._zd.state.push({mitglied_id:'',anzahl:1,von:'',neu:true});zdRender();}
+function zdRemove(i){zdSync();window._zd.state.splice(i,1);zdRender();}
+function zdCancel(){const d=document.getElementById('zut-dialog');if(d)d.remove();window._zd=null;}
+async function zdOk(){
+  zdSync();
+  const z=window._zd;if(!z)return;
+  const rows=z.state.filter(r=>r.mitglied_id&&r.anzahl>0);
+  if(!rows.length){toast('Bitte mindestens eine Person mit Karte eintragen.');return;}
+  const sum=rows.reduce((s,r)=>s+r.anzahl,0);
+  if(sum!==z.n&&!confirm('Verteilt sind '+sum+' Karte(n), der HSV hat '+z.n+' zugeteilt. Trotzdem speichern?'))return;
+  const{data:bew}=await sb.from('hsv_bewerbungen').select('spiel_api_id').eq('id',z.bewId).single();
+  // 1. Historie zuerst: schlaegt das fehl (z.B. SQL-Migration fehlt), wird noch nichts veraendert
+  const{error:hErr}=await sb.from('karten_historie').insert(rows.map(r=>({
+    bewerbung_id:String(z.bewId),spiel_api_id:bew&&bew.spiel_api_id?String(bew.spiel_api_id):null,
+    mitglied_id:r.mitglied_id,anzahl:r.anzahl,von_mitglied_id:r.von||null,heimspiel:z.heimspiel
+  })));
+  if(hErr){toast('Fehler: '+hErr.message+' (SQL-Migration karten_historie ausgeführt?)');return;}
+  // 2. Kartenzaehler nur fuer die Empfaenger (Abgebende bleiben unveraendert)
+  const kartenFeld=z.heimspiel?'karten_count_heim':'karten_count_auswaerts';
+  const proMitglied={};rows.forEach(r=>{proMitglied[r.mitglied_id]=(proMitglied[r.mitglied_id]||0)+r.anzahl;});
+  for(const mid of Object.keys(proMitglied)){
+    const m=allMembers.find(x=>x.id===mid);if(!m)continue;
+    await sb.from('mitglieder').update({[kartenFeld]:(m[kartenFeld]||0)+proMitglied[mid],karten_count:(m.karten_count||0)+proMitglied[mid]}).eq('id',mid);
   }
-  await sb.from('hsv_bewerbungen').update({karten_zugeteilt:n,status:'zugeteilt',vorschlag:null}).eq('id',bewId);
+  await sb.from('hsv_bewerbungen').update({karten_zugeteilt:z.n,status:'zugeteilt',vorschlag:null}).eq('id',z.bewId);
+  const bewId=z.bewId,n=z.n;
+  zdCancel();
   await loadMembers();
-  // Finale Mails senden
   await sendeFinaleZuteilungsMails(bewId,n);
   await renderAdminHSVBewerbungen();
-  toast('Zuteilung gespeichert – Finale Mails werden versendet ✓');
+  renderStats();
+  toast('Zuteilung gespeichert ✓');
 }
 
 async function sendeFinaleZuteilungsMails(bewId,anzahl){
@@ -1753,6 +1826,31 @@ async function renderGames(){
     mySponsorMap[sid]=(mySponsorMap[sid]||0)+(s.anzahl||1);
   });
 
+  // Tatsaechlich verteilte Karten (inkl. Weitergabe von Mitglied zu Mitglied) pro Spiel
+  const{data:histAlle}=await sb.from('karten_historie').select('*');
+  const histMap={};(histAlle||[]).forEach(h=>{if(h.spiel_api_id)(histMap[String(h.spiel_api_id)]=histMap[String(h.spiel_api_id)]||[]).push(h);});
+  const nameOf=id=>{const m=allMembers.find(x=>x.id===id);return m?displayName(m):'?';};
+  const histBox=(gid,meinSponsor)=>{
+    const hs=histMap[String(gid)];
+    if(!hs||!hs.length)return '';
+    let html='';
+    if(currentUser){
+      const mine=hs.filter(h=>h.mitglied_id===currentUser.id);
+      const gaveAway=hs.filter(h=>h.von_mitglied_id===currentUser.id);
+      if(mine.length){
+        const anz=mine.reduce((s,h)=>s+h.anzahl,0);
+        const von=[...new Set(mine.filter(h=>h.von_mitglied_id).map(h=>nameOf(h.von_mitglied_id)))];
+        html+=`<div style="font-size:12px;font-weight:500;color:#0a3622;margin-top:6px;background:#d1e7dd;border:1px solid #a3cfbb;padding:6px 10px;border-radius:6px">Du hast ${anz} Karte${anz>1?'n':''} über den OFC erhalten${von.length?' (übernommen von '+von.join(', ')+')':''}.${meinSponsor?'':'<br><span style="font-weight:400;font-size:11px">Falls du weitere Karten brauchst, kannst du zusätzlich selbst im VVK kaufen.</span>'}</div>`;
+      }
+      if(gaveAway.length){
+        const an=[...new Set(gaveAway.map(h=>nameOf(h.mitglied_id)))];
+        html+=`<div style="font-size:12px;font-weight:500;color:#fff;background:#6f42c1;margin-top:6px;padding:6px 10px;border-radius:6px">Deine Karte wurde an ${an.join(', ')} weitergegeben.<br><span style="font-weight:400;font-size:11px">Deine Mitgliedsnummer war Teil der Bewerbung – bitte keine Karte über den VVK kaufen.</span></div>`;
+      }
+    }
+    html+=`<div style="font-size:11px;color:#6c757d;margin-top:6px">Vom HSV zugeteilt: ${hs.map(h=>nameOf(h.mitglied_id)+' '+h.anzahl+(h.von_mitglied_id?' (von '+nameOf(h.von_mitglied_id)+')':'')).join(', ')}</div>`;
+    return html;
+  };
+
   el.innerHTML=filtered.map(g=>{
     const gid=g.api_id,dec=allDec||[];
     const beh_ofc=dec.filter(d=>(d.spiel_api_id===gid||d.spiel_id===gid)&&d.entscheidung==='behalten_ofc').length;
@@ -1786,6 +1884,7 @@ async function renderGames(){
           <div style="font-size:12px;color:#6c757d;margin-top:4px">${fmtDate(g.datum_iso)} · <span style="color:${g.spielort==='Heimspiel'?'#0a3622':'#842029'};font-weight:500">${g.spielort}</span></div>
           ${meinSponsorAnzahl&&(!hbG||hbG.status!=='abgelaufen')?`<div style="font-size:12px;font-weight:500;color:#fff;background:#6f42c1;margin-top:6px;padding:6px 10px;border-radius:6px">Deine Karte${meinSponsorAnzahl>1?'n ('+meinSponsorAnzahl+')':''} für dieses Spiel ${meinSponsorAnzahl>1?'werden':'wird'} über die OFC-Bewerbung abgewickelt.<br><span style="font-weight:400;font-size:11px">Bitte NICHT zusätzlich über den freien VVK bewerben – deine Mitgliedsnummer ist bereits in der Bewerbung enthalten.</span></div>`:''}
           ${(!istVorbei&&!meinSponsorAnzahl&&bewErfasstSet.has(String(gid))&&['behalten_ofc','behalten_extra','ja'].includes(myDec)&&!(hbG&&(hbG.status==='abgelaufen'||hbG.status==='keine_ofc')))?`<div style="font-size:12px;font-weight:500;color:#0a3622;margin-top:6px;background:#d1e7dd;border:1px solid #a3cfbb;padding:6px 10px;border-radius:6px">Du bist diesmal nicht Teil der OFC-Bewerbung (es gibt nur wenige Karten).<br><span style="font-weight:400;font-size:11px">Bitte kümmere dich selbst um eine Karte über den Vorverkauf (VVK).</span></div>`:''}
+          ${histBox(gid,meinSponsorAnzahl)}
           <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
             ${compBadge(g.wettbewerb)}
             ${isNochNicht?'<span class="badge badge-orange">Uhrzeit noch nicht fix</span>':''}
@@ -2092,13 +2191,39 @@ async function giveNonMember(gid){
 }
 
 // ══ STATISTIK ═════════════════════════════════════════
-function renderStats(){
+async function renderStats(){
   const mEl=document.getElementById('stats-metrics'),sEl=document.getElementById('stats-members');
+  // Weitergegebene Karten: pro Person "davon uebernommen" (von anderen erhalten) und "abgegeben" (an andere weitergegeben)
+  const{data:histS}=await sb.from('karten_historie').select('*');
+  const uebernommenMap={},abgegebenMap={};
+  (histS||[]).forEach(h=>{
+    if(h.von_mitglied_id){
+      uebernommenMap[h.mitglied_id]=(uebernommenMap[h.mitglied_id]||0)+h.anzahl;
+      abgegebenMap[h.von_mitglied_id]=(abgegebenMap[h.von_mitglied_id]||0)+h.anzahl;
+    }
+  });
   const aktive=allMembers.filter(m=>m.status!=='ausstehend');
   const total=aktive.length,hsvC=aktive.filter(m=>m.hsv_mitglied&&m.typ!=='admin').length,fanC=aktive.filter(m=>!m.hsv_mitglied).length,totalC=aktive.reduce((s,m)=>s+m.karten_count,0);
   mEl.innerHTML=`<div class="metric-card"><div class="val">${total}</div><div class="lbl">Mitglieder</div></div><div class="metric-card"><div class="val">${hsvC}</div><div class="lbl">HSV-Mitglieder</div></div><div class="metric-card"><div class="val">${fanC}</div><div class="lbl">Fan-Mitglieder</div></div><div class="metric-card"><div class="val">${totalC}</div><div class="lbl">Karten gesamt</div></div>`;
   const maxC=Math.max(...aktive.map(m=>m.karten_count),1);
-  sEl.innerHTML=aktive.filter(m=>m.typ!=='admin').sort((a,b)=>b.karten_count-a.karten_count).map(m=>`<div class="member-row">${avatarHTML(m)}<div class="member-info"><strong>${displayName(m)} &nbsp;<span class="badge ${m.hsv_mitglied?'badge-hsv':'badge-fan'}">${m.hsv_mitglied?'HSV':'Fan'}</span></strong><span>${m.karten_count} Karte(s) erhalten${(currentUser&&(currentUser.typ==='admin'||currentUser.id===m.id))&&m.mitgliedsnummer?' · Nr. '+m.mitgliedsnummer:''}</span><div class="prog-bar"><div class="prog-bar-fill" style="width:${Math.round(m.karten_count/maxC*100)}%"></div></div></div></div>`).join('');
+  sEl.innerHTML=aktive.filter(m=>m.typ!=='admin').sort((a,b)=>b.karten_count-a.karten_count).map(m=>`<div class="member-row">${avatarHTML(m)}<div class="member-info"><strong>${displayName(m)} &nbsp;<span class="badge ${m.hsv_mitglied?'badge-hsv':'badge-fan'}">${m.hsv_mitglied?'HSV':'Fan'}</span></strong><span>${m.karten_count} Karte(s) erhalten${uebernommenMap[m.id]?' (davon '+uebernommenMap[m.id]+' übernommen)':''}${abgegebenMap[m.id]?' · '+abgegebenMap[m.id]+' abgegeben':''}${(currentUser&&(currentUser.typ==='admin'||currentUser.id===m.id))&&m.mitgliedsnummer?' · Nr. '+m.mitgliedsnummer:''}</span><div class="prog-bar"><div class="prog-bar-fill" style="width:${Math.round(m.karten_count/maxC*100)}%"></div></div></div></div>`).join('');
+
+  // Verteilung pro Spiel: wer hat die Karten vom HSV wirklich bekommen (inkl. "von ...")
+  const spEl=document.getElementById('stats-spiele');
+  if(spEl){
+    const nm=id=>{const x=allMembers.find(y=>y.id===id);return x?displayName(x):'?';};
+    const proSpiel={};
+    (histS||[]).forEach(h=>{const k=h.spiel_api_id||('b'+h.bewerbung_id);(proSpiel[k]=proSpiel[k]||[]).push(h);});
+    const keys=Object.keys(proSpiel).sort((a,b)=>{
+      const ga=apiGames.find(g=>String(g.api_id)===a),gb=apiGames.find(g=>String(g.api_id)===b);
+      return (ga?new Date(ga.datum_iso):0)-(gb?new Date(gb.datum_iso):0);
+    });
+    spEl.innerHTML=keys.length?('<div style="font-size:14px;font-weight:600;margin-bottom:8px">Verteilte Karten pro Spiel</div>'+keys.map(k=>{
+      const g=apiGames.find(x=>String(x.api_id)===k);
+      const hs=proSpiel[k];
+      return `<div class="card"><div style="font-size:13px;font-weight:500">${g?g.heimteam+' vs. '+g.gastteam:'Spiel'} ${g?'<span style="color:#6c757d;font-weight:400">· '+fmtDate(g.datum_iso)+'</span>':''}</div><div style="font-size:12px;color:#495057;margin-top:4px">${hs.map(h=>nm(h.mitglied_id)+' '+h.anzahl+(h.von_mitglied_id?' <span style="color:#6f42c1">(von '+nm(h.von_mitglied_id)+')</span>':'')).join(' · ')}</div></div>`;
+    }).join('')):'';
+  }
 }
 
 // ══ PROFIL ════════════════════════════════════════════
