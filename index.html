@@ -1773,7 +1773,7 @@ async function fetchGames(force=false){
     if(error||!data||!data.length)throw new Error('Leer');
     const{data:dfb}=await sb.from('spiel_einstellungen').select('*').eq('wettbewerb','DFB-Pokal').order('datum_iso');
     const dfbGames=(dfb||[]).map(s=>({id:'dfb_'+s.id,api_id:'dfb_'+s.id,heimteam:s.heimteam,gastteam:s.gastteam,datum_iso:s.datum_iso,wettbewerb:'DFB-Pokal',status:'SCHEDULED',score:null,spielort:s.spielort,offiziell:true}));
-    apiGames=[...data.map(s=>({id:'m_'+s.api_id,api_id:s.api_id,heimteam:s.heimteam,gastteam:s.gastteam,datum_iso:s.datum_iso,wettbewerb:s.wettbewerb,status:s.status,score:s.ergebnis,spielort:s.spielort,offiziell:s.offiziell,matchday:s.matchday,spielkategorie:s.spielkategorie,mitgl_vvk_datum:s.mitgl_vvk_datum,mitgl_vvk_aktiv:s.mitgl_vvk_aktiv,freier_vvk_datum:s.freier_vvk_datum,freier_vvk_aktiv:s.freier_vvk_aktiv,vvk_link:s.vvk_link,ticketinfo_link:s.ticketinfo_link})),...dfbGames].sort((a,b)=>new Date(a.datum_iso)-new Date(b.datum_iso));
+    apiGames=[...data.map(s=>({id:'m_'+s.api_id,api_id:s.api_id,heimteam:s.heimteam,gastteam:s.gastteam,datum_iso:s.datum_iso,wettbewerb:s.wettbewerb,status:s.status,score:s.ergebnis,spielort:s.spielort,offiziell:s.offiziell,matchday:s.matchday,spielkategorie:s.spielkategorie,mitgl_vvk_datum:s.mitgl_vvk_datum,mitgl_vvk_aktiv:s.mitgl_vvk_aktiv,freier_vvk_datum:s.freier_vvk_datum,freier_vvk_aktiv:s.freier_vvk_aktiv,vvk_link:s.vvk_link,ticketinfo_link:s.ticketinfo_link,vvk_hinweis:s.vvk_hinweis})),...dfbGames].sort((a,b)=>new Date(a.datum_iso)-new Date(b.datum_iso));
     st.className='api-status ok';st.textContent=`${apiGames.length} Spiele geladen`;
     renderGames();
     setTimeout(ladeHSVBewerbungsFristen, 500);
@@ -1887,6 +1887,16 @@ async function renderGames(){
     };
     const shop=safeUrl(g.vvk_link),info=safeUrl(g.ticketinfo_link);
     let h='<div>'+zeile('Mitgl.-VVK',g.mitgl_vvk_datum,g.mitgl_vvk_aktiv)+zeile('Freier VVK',g.freier_vvk_datum,g.freier_vvk_aktiv)+'</div>';
+    // Am VVK-Tag: Script fand auch nach dem Nachfass-Versuch keinen Direktlink -> Seite direkt aufsuchen
+    const istHeuteV=d=>d&&new Date(d).toDateString()===new Date().toDateString();
+    if(g.vvk_hinweis&&!shop&&(istHeuteV(g.mitgl_vvk_datum)||istHeuteV(g.freier_vvk_datum))){
+      h+=`<div style="font-size:12px;font-weight:500;color:#664d03;margin-top:6px;background:#fff3cd;border:1px solid #ffe69c;padding:6px 10px;border-radius:6px">Den Direktlink zum Ticketshop konnten wir nicht automatisch ermitteln. Bitte die HSV-Seite direkt aufrufen: <a href="https://www.ticket-onlineshop.com/ols/hsv/de" target="_blank" rel="noopener" style="font-weight:700">HSV-Ticketshop</a> · <a href="https://www.hsv.de/tickets/ticketinfos" target="_blank" rel="noopener" style="font-weight:700">Ticketinfos</a></div>`;
+    }
+    // Noch kein aktiver "Hier buchen"-Link (Verkauf startet erst): ausgegraut mit Starttermin anzeigen
+    const naechster=[g.mitgl_vvk_datum,g.freier_vvk_datum].filter(d=>d&&new Date(d)>new Date()).sort()[0];
+    if(!shop&&naechster){
+      h+=`<div style="margin-top:6px"><span class="btn btn-sm" style="opacity:.55;cursor:default" title="Der Link zum Ticketshop erscheint, sobald der Verkauf startet">Zum VVK – ab ${vvkFmt(naechster)}</span></div>`;
+    }
     if(shop||info){
       h+='<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">';
       if(shop)h+=`<a href="${shop}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">Zum VVK (HSV-Ticketshop)</a>`;
@@ -1894,6 +1904,23 @@ async function renderGames(){
       h+='</div>';
     }
     return h;
+  };
+
+  // Plaetze aus dem VVK-Live-Ticker: bleiben nach dem Beenden von VVK-Live sichtbar (groessere Schrift),
+  // solange das Live-Board selbst nicht angezeigt wird (dort stehen sie im Live-Feed).
+  const{data:platzAlle}=await sb.from('vvk_live_eintraege').select('*').order('created_at',{ascending:true});
+  const platzMap={};
+  (platzAlle||[]).forEach(e=>{if(e.block||e.reihe||e.sitz){const k=String(e.spiel_api_id);(platzMap[k]=platzMap[k]||[]).push(e);}});
+  const platzHtml=(gid,liveAktiv)=>{
+    if(liveAktiv)return '';
+    const es=(platzMap[String(gid)]||[]).slice().sort((a,b)=>((a.block||99)-(b.block||99))||String(a.ring||'').localeCompare(String(b.ring||'')));
+    if(!es.length)return '';
+    const nmP=id=>{const m=allMembers.find(x=>x.id===id);return m?displayName(m):'?';};
+    return '<div class="divider"></div><div style="font-size:15px;font-weight:600;margin-bottom:6px">📍 Plätze aus dem VVK</div>'+es.map(e=>{
+      const platz='Block '+e.block+(e.ring||'')+(e.reihe?', Reihe '+e.reihe:'')+(e.sitz?', Sitz '+e.sitz:'');
+      const zText=(e.zuteilungen||[]).map(z=>z.name+' ('+z.anzahl+')').join(', ');
+      return `<div style="font-size:15px;padding:7px 0;border-bottom:1px solid #f1f3f5"><strong>${nmP(e.mitglied_id)}</strong>: ${e.anzahl_gekauft} Karte${e.anzahl_gekauft>1?'n':''}${e.block||e.reihe||e.sitz?' – <span style="color:#0046AD;font-weight:600;font-size:16px">'+platz+'</span>':''}${zText?'<div style="font-size:13px;color:#495057;margin-top:2px">reserviert für '+zText+'</div>':''}${e.notiz?'<div style="font-size:13px;color:#6c757d;margin-top:2px">'+e.notiz+'</div>':''}</div>`;
+    }).join('');
   };
 
   // Tatsaechlich verteilte Karten (inkl. Weitergabe von Mitglied zu Mitglied) pro Spiel
@@ -1995,6 +2022,7 @@ async function renderGames(){
       <div class="divider"></div>
       <div onclick="toggleSpielStatus('${gid}')" style="cursor:pointer;font-size:12px;color:#6c757d;user-select:none"><span id="toggle-icon-${gid}">▶</span> Wer ist dabei?</div>
       <div id="spiel-status-${gid}" style="display:none;margin-top:8px"></div>
+      ${platzHtml(gid,sp&&sp.vvk_live_aktiv)}
       ${currentUser?`<div class="divider"></div><button class="btn btn-sm" style="background:${sp&&sp.vvk_live_aktiv?'#CC0000':'#198754'};color:#fff;border-color:${sp&&sp.vvk_live_aktiv?'#CC0000':'#198754'}" onclick="toggleVVKLive('${gid}',${sp&&sp.vvk_live_aktiv?'false':'true'})">${sp&&sp.vvk_live_aktiv?'VVK-Live beenden':'VVK-Live aktivieren'}</button>${sp&&sp.vvk_live_aktiv?` <a href="?vvklive=${gid}" target="_blank" class="btn btn-sm btn-primary">Vollbild öffnen</a>`:''}
       ${sp&&sp.vvk_live_aktiv?`<div style="display:flex;gap:6px;margin-top:6px"><input type="text" readonly id="vvk-link-${gid}" value="${window.location.origin+window.location.pathname}?vvklive=${gid}" style="flex:1;padding:6px 8px;border:1.5px solid var(--g300);border-radius:6px;font-size:12px;background:#f8f9fa" onclick="this.select()"><button class="btn btn-sm" onclick="kopiereVVKLink('${gid}')">Kopieren</button></div>`:''}`:''}
       ${sp&&sp.vvk_live_aktiv?`<div class="divider"></div><div id="vvklive-embed-${gid}"><div class="loading"><div class="spinner"></div></div></div>`:''}
