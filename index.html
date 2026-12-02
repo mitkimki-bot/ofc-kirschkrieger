@@ -1305,6 +1305,9 @@ async function renderVVKLive(gid,containerEl,opts){
   const{data:entscheidungen}=await sb.from('kartenentscheidungen').select('*');
   const relevanteDec=(entscheidungen||[]).filter(d=>(String(d.spiel_api_id)===String(gid)||String(d.spiel_id)===String(gid))&&['behalten_ofc','behalten_extra','ja'].includes(d.entscheidung));
   const{data:eintraege}=await sb.from('vvk_live_eintraege').select('*').eq('spiel_api_id',gid).order('created_at',{ascending:false});
+  const{data:histV}=await sb.from('karten_historie').select('*').eq('spiel_api_id',String(gid));
+  const ofcErhalten={};const gabWeiter=new Set();
+  (histV||[]).forEach(h=>{ofcErhalten[h.mitglied_id]=(ofcErhalten[h.mitglied_id]||0)+h.anzahl;if(h.von_mitglied_id)gabWeiter.add(h.von_mitglied_id);});
 
   // Bedarf pro Mitglied ermitteln (aus bestehenden Entscheidungen), dann bereits organisierte
   // Zuteilungen aus den Live-Eintraegen abziehen
@@ -1314,7 +1317,11 @@ async function renderVVKLive(gid,containerEl,opts){
     if(!m)return;
     // "Behalten + Extra": eigene Karte (1) PLUS die Extra-Karten; behalten_ofc: nur die eigene; ja (Fan): gewuenschte Anzahl
     const bedarfAnz=d.entscheidung==='behalten_extra'?1+(d.anzahl_wunsch||1):(d.entscheidung==='behalten_ofc'?1:(d.anzahl_wunsch||1));
-    bedarf[m.id]={name:displayName(m),urspruenglich:bedarfAnz,offen:bedarfAnz};
+    // Karten, die die Person schon ueber die OFC-Bewerbung erhalten hat (karten_historie), zaehlen als erledigt;
+    // wer seine Karte weitergegeben hat (Nummer in der Bewerbung), darf im VVK nicht kaufen -> nicht in der Liste.
+    if(gabWeiter.has(m.id))return;
+    const ofcKarten=Math.min(bedarfAnz,ofcErhalten[m.id]||0);
+    bedarf[m.id]={name:displayName(m),urspruenglich:bedarfAnz,offen:bedarfAnz-ofcKarten,ofc:ofcKarten};
   });
   (eintraege||[]).forEach(e=>{
     (e.zuteilungen||[]).forEach(z=>{
@@ -1325,6 +1332,7 @@ async function renderVVKLive(gid,containerEl,opts){
   const urspruenglichGesamt=bedarfListe.reduce((s,b)=>s+b.urspruenglich,0);
   const offenGesamt=bedarfListe.reduce((s,b)=>s+b.offen,0);
   const organisiertGesamt=urspruenglichGesamt-offenGesamt;
+  const ofcGesamt=bedarfListe.reduce((s,b)=>s+(b.ofc||0),0);
   const nochOffen=bedarfListe.filter(b=>b.offen>0).sort((a,b)=>b.offen-a.offen);
   const erledigt=bedarfListe.filter(b=>b.offen===0);
 
@@ -1333,7 +1341,7 @@ async function renderVVKLive(gid,containerEl,opts){
     <div style="font-weight:600;${groesse}margin-bottom:8px">🔴 VVK-Live: ${g.heimteam||''} vs. ${g.gastteam||''}</div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px">
       <div style="background:#fff;border-radius:8px;padding:8px 14px;text-align:center"><div style="font-size:${opts.compact?'18px':'26px'};font-weight:700;color:#842029">${offenGesamt}</div><div style="font-size:11px;color:#6c757d">noch offen</div></div>
-      <div style="background:#fff;border-radius:8px;padding:8px 14px;text-align:center"><div style="font-size:${opts.compact?'18px':'26px'};font-weight:700;color:#0a3622">${organisiertGesamt}</div><div style="font-size:11px;color:#6c757d">organisiert</div></div>
+      <div style="background:#fff;border-radius:8px;padding:8px 14px;text-align:center"><div style="font-size:${opts.compact?'18px':'26px'};font-weight:700;color:#0a3622">${organisiertGesamt}</div><div style="font-size:11px;color:#6c757d">organisiert${ofcGesamt?' (davon '+ofcGesamt+' über OFC)':''}</div></div>
       <div style="background:#fff;border-radius:8px;padding:8px 14px;text-align:center"><div style="font-size:${opts.compact?'18px':'26px'};font-weight:700;color:#495057">${urspruenglichGesamt}</div><div style="font-size:11px;color:#6c757d">angefordert</div></div>
     </div>`;
 
@@ -1765,7 +1773,7 @@ async function fetchGames(force=false){
     if(error||!data||!data.length)throw new Error('Leer');
     const{data:dfb}=await sb.from('spiel_einstellungen').select('*').eq('wettbewerb','DFB-Pokal').order('datum_iso');
     const dfbGames=(dfb||[]).map(s=>({id:'dfb_'+s.id,api_id:'dfb_'+s.id,heimteam:s.heimteam,gastteam:s.gastteam,datum_iso:s.datum_iso,wettbewerb:'DFB-Pokal',status:'SCHEDULED',score:null,spielort:s.spielort,offiziell:true}));
-    apiGames=[...data.map(s=>({id:'m_'+s.api_id,api_id:s.api_id,heimteam:s.heimteam,gastteam:s.gastteam,datum_iso:s.datum_iso,wettbewerb:s.wettbewerb,status:s.status,score:s.ergebnis,spielort:s.spielort,offiziell:s.offiziell,matchday:s.matchday,spielkategorie:s.spielkategorie,mitgl_vvk_datum:s.mitgl_vvk_datum,mitgl_vvk_aktiv:s.mitgl_vvk_aktiv})),...dfbGames].sort((a,b)=>new Date(a.datum_iso)-new Date(b.datum_iso));
+    apiGames=[...data.map(s=>({id:'m_'+s.api_id,api_id:s.api_id,heimteam:s.heimteam,gastteam:s.gastteam,datum_iso:s.datum_iso,wettbewerb:s.wettbewerb,status:s.status,score:s.ergebnis,spielort:s.spielort,offiziell:s.offiziell,matchday:s.matchday,spielkategorie:s.spielkategorie,mitgl_vvk_datum:s.mitgl_vvk_datum,mitgl_vvk_aktiv:s.mitgl_vvk_aktiv,freier_vvk_datum:s.freier_vvk_datum,freier_vvk_aktiv:s.freier_vvk_aktiv,vvk_link:s.vvk_link,ticketinfo_link:s.ticketinfo_link})),...dfbGames].sort((a,b)=>new Date(a.datum_iso)-new Date(b.datum_iso));
     st.className='api-status ok';st.textContent=`${apiGames.length} Spiele geladen`;
     renderGames();
     setTimeout(ladeHSVBewerbungsFristen, 500);
@@ -1791,7 +1799,15 @@ async function renderGames(){
   // und "Keine OFC-Bewerbung moeglich" jetzt eine eigene Ansicht bekommen statt bei "Kommende" zu stehen)
   const{data:hsvBewsRG}=await sb.from('hsv_bewerbungen').select('spiel_api_id,spieltag,gegner,heimspiel,bewerbungsfrist,status,spielkategorie,min_karten,max_karten').in('status',['offen','beantragt','keine_ofc','zugeteilt','abgelaufen']);
   const hsvBewMap={};
-  (hsvBewsRG||[]).forEach(b=>{if(b.spiel_api_id)hsvBewMap[b.spiel_api_id]=b;});
+  // Gibt es zu einem Spiel mehrere Bewerbungs-Eintraege (z.B. eine Dublette mit Status "abgelaufen" vom
+  // Seiten-Scraper), gewinnt der aussagekraeftigste: zugeteilt > beantragt > offen > keine_ofc > abgelaufen.
+  // Vorher gewann einfach der zuletzt gelesene - dadurch konnte ein Spiel faelschlich als "abgelaufen" gelten.
+  const bewRang={zugeteilt:4,beantragt:3,offen:2,keine_ofc:1,abgelaufen:0};
+  (hsvBewsRG||[]).forEach(b=>{
+    if(!b.spiel_api_id)return;
+    const alt=hsvBewMap[b.spiel_api_id];
+    if(!alt||(bewRang[b.status]||0)>=(bewRang[alt.status]||0))hsvBewMap[b.spiel_api_id]=b;
+  });
   // DFB-Pokal-Spiele (manuell im Admin-Tab angelegt) haben eine eigene 'dfb_...'-ID, die nicht mit
   // spiel_api_id in hsv_bewerbungen uebereinstimmt (dort kommt der Eintrag vom HSV-Seiten-Scraper
   // ohne bekannte hsv_spiele-Verknuepfung). Fallback: Pokal-Bewerbungen (spieltag=0) per Gegnername matchen.
@@ -1857,6 +1873,28 @@ async function renderGames(){
     if(!sid)return;
     mySponsorMap[sid]=(mySponsorMap[sid]||0)+(s.anzahl||1);
   });
+
+  // VVK-Infos der HSV-Ticketseite: Mitglieder-VVK, Freier VVK, Direktlink zum Ticketshop, Ticketinfos des Spiels
+  const vvkFmt=iso=>new Date(iso).toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric'})+' ab '+new Date(iso).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})+' Uhr';
+  const safeUrl=u=>(u&&/^https:\/\//i.test(u))?String(u).replace(/"/g,'%22'):null;
+  const vvkInfoHtml=g=>{
+    if(!g.mitgl_vvk_datum&&!g.mitgl_vvk_aktiv&&!g.freier_vvk_datum&&!g.freier_vvk_aktiv&&!g.ticketinfo_link)return '';
+    const zeile=(label,datum,aktiv)=>{
+      if(!datum&&!aktiv)return '';
+      const txt=aktiv?'läuft jetzt':(datum?vvkFmt(datum):'');
+      const bg=aktiv?'#d1e7dd':'#dbeafe',col=aktiv?'#0a3622':'#0046AD';
+      return `<div style="font-size:12px;font-weight:500;color:${col};margin-top:5px;background:${bg};padding:4px 10px;border-radius:4px;display:inline-block;margin-right:6px">${label}: ${txt}${aktiv&&datum?' <span style="font-weight:400">(seit '+vvkFmt(datum)+')</span>':''}</div>`;
+    };
+    const shop=safeUrl(g.vvk_link),info=safeUrl(g.ticketinfo_link);
+    let h='<div>'+zeile('Mitgl.-VVK',g.mitgl_vvk_datum,g.mitgl_vvk_aktiv)+zeile('Freier VVK',g.freier_vvk_datum,g.freier_vvk_aktiv)+'</div>';
+    if(shop||info){
+      h+='<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">';
+      if(shop)h+=`<a href="${shop}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">Zum VVK (HSV-Ticketshop)</a>`;
+      if(info)h+=`<a href="${info}" target="_blank" rel="noopener" class="btn btn-sm">Ticketinfos des HSV</a>`;
+      h+='</div>';
+    }
+    return h;
+  };
 
   // Tatsaechlich verteilte Karten (inkl. Weitergabe von Mitglied zu Mitglied) pro Spiel
   const{data:histAlle}=await sb.from('karten_historie').select('*');
@@ -1926,7 +1964,7 @@ async function renderGames(){
             ${phase==='stufe3'?'<span class="badge badge-green">Freigabe Freunde</span>':''}
           </div>
           ${fristStr&&!istVorbei?`<div style="font-size:11px;color:${fristAbgelaufen?'#842029':'var(--g500)'};margin-top:4px">${fristStr}${fristAbgelaufen?' - ABGELAUFEN':''}</div>`:''}
-          ${g.mitgl_vvk_datum?`<div style="font-size:12px;font-weight:500;color:#0046AD;margin-top:5px;background:#dbeafe;padding:4px 10px;border-radius:4px;display:inline-block">Mitgl.-VVK: ${new Date(g.mitgl_vvk_datum).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'})} ab ${new Date(g.mitgl_vvk_datum).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})} Uhr</div>`:''}
+          ${vvkInfoHtml(g)}
           ${(()=>{const hb=hbG;let html='';if(hb){if(hb.status==='keine_ofc'){html+='<div style="font-size:11px;color:#6c757d;margin-top:5px;background:#f8f9fa;border:1px solid #dee2e6;padding:3px 8px;border-radius:4px;display:inline-block">Keine OFC-Bewerbung möglich</div>';}else if(hb.status==='abgelaufen'){const betroffen=meinSponsorAnzahl>0||['behalten_ofc','behalten_extra','ja'].includes(myDec);if(betroffen){html+='<div style="font-size:12px;font-weight:500;color:#0a3622;margin-top:5px;background:#d1e7dd;border:1px solid #a3cfbb;padding:6px 10px;border-radius:6px;display:inline-block">Leider keine Karten vom HSV erhalten – bitte jetzt selbst über den Vorverkauf (VVK) eine Karte erwerben.</div>';}else{html+='<div style="font-size:11px;color:#6c757d;margin-top:5px;background:#f8f9fa;border:1px solid #dee2e6;padding:3px 8px;border-radius:4px;display:inline-block">Bewerbungsfrist abgelaufen – keine OFC-Bewerbung erfolgt</div>';}}else if(hb.status!=='zugeteilt'){const f=new Date(hb.bewerbungsfrist);const abg=f<new Date();if(!abg){const fi=new Date(f);fi.setDate(fi.getDate()-7);html+='<div style="font-size:11px;font-weight:500;color:#842029;margin-top:5px;background:#fff3cd;padding:3px 8px;border-radius:4px;display:inline-block">HSV-Bewerbung: bis '+fi.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'})+' entscheiden</div>';}}}const spielKat=g.spielkategorie||(hb&&hb.spielkategorie);if(spielKat){html+=' <button onclick="zeigePreisPopup(\''+spielKat+'\',\''+g.heimteam+' vs. '+g.gastteam+'\')" style="font-size:11px;font-weight:600;color:#fff;margin-top:5px;background:#0046AD;border:none;padding:3px 10px;border-radius:4px;cursor:pointer">Kat. '+spielKat+' – Preise</button>';}if(hb&&(hb.min_karten||hb.max_karten)){const minK=hb.min_karten||0;const maxK=hb.max_karten||0;const kartStr=minK===maxK?minK+' Karten':minK+'-'+maxK+' Karten';html+='<div style="font-size:11px;color:#0046AD;margin-top:5px;background:#dbeafe;padding:3px 8px;border-radius:4px;display:inline-block;margin-left:4px">Verfügbare Karten für die Bewerbung: '+kartStr+'</div>';}return html;})()} 
 
         </div>
