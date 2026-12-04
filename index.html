@@ -1896,11 +1896,10 @@ async function renderGames(){
   }else if(gameFilter==='vvktermine'){
     filtered=apiGames.filter(g=>hatAktuellenVVKTermin(g)).sort((a,b)=>new Date(a.mitgl_vvk_datum)-new Date(b.mitgl_vvk_datum));
   }else{
-    // Ausnahme (seit 2026-10-01): Eine abgelaufene/keine-OFC-Bewerbung blendet ein Spiel hier normalerweise
-    // aus (-> "Abgelaufene"). Laeuft aber noch der Mitglieder-VVK-Termin dafuer (max. 3 Tage danach),
-    // soll es trotzdem in "Kommende" sichtbar bleiben, weil es weiterhin aktionsrelevant ist.
-    filtered=filtered.filter(g=>!istSpielVorbei(g)&&(!istBewErledigt(g)||vvkKommendeSichtbar(g)));
-    if(gameFilter==='upcoming')filtered=filtered.filter(g=>g.status!=='POSTPONED');
+    // Seit 2026-12-04: "Kommende", "Bundesliga" und "DFB-Pokal" zeigen ALLE noch nicht gespielten Spiele - auch
+    // solche mit abgelaufener/keiner OFC-Bewerbung, weil man dafuer evtl. noch Karten ueber den VVK bekommt.
+    // "Alle" zeigt zusaetzlich die bereits gespielten Spiele (der letzten 30 Tage, siehe oben).
+    if(gameFilter!=='alle')filtered=filtered.filter(g=>!istSpielVorbei(g));
     if(gameFilter==='BL1')filtered=filtered.filter(g=>g.wettbewerb&&g.wettbewerb.includes('Bundesliga'));
     if(gameFilter==='DFB')filtered=filtered.filter(g=>g.wettbewerb&&g.wettbewerb.includes('DFB'));
   }
