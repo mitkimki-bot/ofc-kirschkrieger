@@ -2038,6 +2038,14 @@ async function renderGames(){
     const fristAbgelaufen=!!fristEff&&new Date(fristEff)<new Date();
     const fristStr=fristEff?`Frist: ${new Date(fristEff).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})} Uhr`:'';
     const meinSponsorAnzahl=mySponsorMap[gid];
+    // Eingefroren: Frist (HSV-Bewerbungsfrist - 7 Tage) vorbei ODER die Bewerbung laeuft schon (Status "beantragt").
+    // Keine HSV-Karten erhalten ("abgelaufen") oeffnet die Wahl wieder, "zugeteilt" bleibt gesperrt (eigener Kasten).
+    const istEingefroren=!istBewAbgelaufen&&!istZugeteilt&&(fristAbgelaufen||(hbG&&hbG.status==='beantragt'));
+    const wunschKarte=['behalten_ofc','behalten_extra','ja'].includes(myDec);
+    const eingefrorenTxt=meinSponsorAnzahl
+      ?(meinSponsorAnzahl>1?meinSponsorAnzahl+' Karten sind':'Deine Karte ist')+' Teil der OFC-Bewerbung.'
+      :(wunschKarte&&bewErfasstSet.has(String(gid))?'Du bist diesmal nicht Teil der OFC-Bewerbung.':'Keine Änderung mehr möglich.');
+    const eingefrorenBox=`<div style="background:#e9ecef;color:#495057;border:1px solid #dee2e6;border-radius:8px;padding:10px 12px;font-size:12px;font-weight:500;max-width:240px">🔒 Wahl eingefroren<br><span style="font-weight:400;font-size:11px">${eingefrorenTxt} Änderungen nur noch über den Admin.</span></div>`;
 
     return `<div class="card ${istVorbei||isNochNicht?'card-gray':'card-red'}" data-gid="${gid}">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap">
@@ -2062,18 +2070,18 @@ async function renderGames(){
         </div>
         ${!istVorbei&&!isNochNicht&&isHsv?(istZugeteilt?
         '<div style="min-width:150px"><div style="background:#e9ecef;color:#6c757d;border:1px solid #dee2e6;border-radius:8px;padding:10px 12px;text-align:center;font-size:12px;font-weight:500">Zugeteilt<br><span style="font-weight:400;font-size:11px">Aenderungen nur ueber Admin</span></div></div>'
-        :(istBewAbgelaufen||!fristAbgelaufen)?`
+        :(istBewAbgelaufen||!istEingefroren)?`
         <div style="min-width:150px">
           ${istBewAbgelaufen?'<div style="font-size:11px;color:#0a3622;background:#d1e7dd;border:1px solid #a3cfbb;border-radius:6px;padding:5px 8px;margin-bottom:6px;max-width:190px">Keine HSV-Karten erhalten – deine Angabe ist wieder offen. Wie viele Karten sollen wir im Mitglieder-VVK für dich kaufen?</div>':''}
           <button class="ticket-btn ${myDec==='behalten_ofc'?'active-behalten_ofc':''}" onclick="setTicket('${gid}','behalten_ofc')">Behalten (OFC)</button>
           <button class="ticket-btn ${myDec==='behalten_extra'?'active-behalten_extra':''}" onclick="zeigeTicketMitAnzahl('${gid}','behalten_extra')">Behalten + Extra</button>
           <button class="ticket-btn ${myDec==='behalten_ohne'?'active-behalten_ohne':''}" onclick="setTicket('${gid}','behalten_ohne')">Ohne OFC</button>
           <button class="ticket-btn ${myDec==='abgeben'?'active-abgeben':''}" onclick="setTicket('${gid}','abgeben')">Abgeben</button>
-        </div>`:''):''}
+        </div>`:`<div style="min-width:150px">${eingefrorenBox}</div>`):''}
         ${!istVorbei&&!isNochNicht&&isFan?(istZugeteilt?
         '<div style="margin-top:8px"><div style="background:#e9ecef;color:#6c757d;border:1px solid #dee2e6;border-radius:8px;padding:10px 12px;font-size:12px;font-weight:500;display:inline-block">Zugeteilt \u2013 Aenderungen nur ueber Admin</div></div>'
-        :(fristAbgelaufen&&!istBewAbgelaufen)?
-        '<div style="margin-top:8px"><div style="background:#e9ecef;color:#6c757d;border:1px solid #dee2e6;border-radius:8px;padding:10px 12px;font-size:12px;font-weight:500;display:inline-block">Frist abgelaufen \u2013 keine \u00c4nderung mehr m\u00f6glich</div></div>'
+        :istEingefroren?
+        `<div style="margin-top:8px">${eingefrorenBox}</div>`
         :`<div style="margin-top:8px">
           ${istBewAbgelaufen?'<div style="font-size:11px;color:#0a3622;background:#d1e7dd;border:1px solid #a3cfbb;border-radius:6px;padding:5px 8px;margin-bottom:6px;display:inline-block">Keine HSV-Karten erhalten \u2013 deine Angabe ist wieder offen. Wie viele Karten sollen wir im Mitglieder-VVK f\u00fcr dich kaufen?</div><br>':''}
           <button class="btn btn-sm ${myDec==='ja'?'btn-primary':''}" style="${myDec!=='ja'?'border:1.5px solid var(--g300);background:#fff':''}" onclick="zeigeKartenBeantragen('${gid}')">Karte beantragen</button>
@@ -2279,6 +2287,8 @@ async function renderKarten(){
   const{data:allDecs}=await sb.from('kartenentscheidungen').select('*');
   const{data:abgBews}=await sb.from('hsv_bewerbungen').select('spiel_api_id,status,bewerbungsfrist').not('spiel_api_id','is',null);
   const abgelaufenKartenIds=new Set((abgBews||[]).filter(b=>b.status==='abgelaufen').map(b=>String(b.spiel_api_id)));
+  // Laeuft die Bewerbung schon (beantragt) oder ist zugeteilt, ist die Wahl eingefroren
+  const beantragtKartenIds=new Set((abgBews||[]).filter(b=>b.status==='beantragt'||b.status==='zugeteilt').map(b=>String(b.spiel_api_id)));
   // Interne Frist = HSV-Bewerbungsfrist - 7 Tage (siehe renderGames)
   const bewFristMap={};(abgBews||[]).forEach(b=>{if(b.bewerbungsfrist&&!['abgelaufen','keine_ofc'].includes(b.status))bewFristMap[String(b.spiel_api_id)]=interneFrist(b.bewerbungsfrist).toISOString();});
   let html='';
@@ -2292,7 +2302,7 @@ async function renderKarten(){
       // Keine HSV-Karten erhalten (Bewerbung abgelaufen) -> Entscheidung wieder offen, nicht mehr eingefroren
       const bewAbgelaufenKarten=abgelaufenKartenIds.has(String(gid));
       const fristEff=bewFristMap[String(gid)]||(sp&&sp.frist_pool_bis)||null;
-      const fristAbgelaufen=!bewAbgelaufenKarten&&!!fristEff&&new Date(fristEff)<new Date();
+      const fristAbgelaufen=!bewAbgelaufenKarten&&((!!fristEff&&new Date(fristEff)<new Date())||beantragtKartenIds.has(String(gid)));
       const fristStr=fristEff?`bis ${new Date(fristEff).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})} Uhr`:'';
       const reqs=(allDecs||[]).filter(d=>(d.spiel_api_id===gid||d.spiel_id===gid)&&d.entscheidung==='abgeben');
       const verf=sp&&sp.vergabe_verfahren==='los'?'Losverfahren':sp&&sp.vergabe_verfahren==='rotation'?'Rotation':'Fairness';
