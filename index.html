@@ -982,7 +982,8 @@ async function renderAdminHSVBewerbungen(){
         html+=g.members.map(function(a){
           const m=allMembers.find(x=>x.id===a.mitglied_id);
           const name=m?m.benutzername:a.mitglied_id;
-          const extra=['behalten_extra','ja'].includes(a.antwort)&&a.anzahl_wunsch>1?' (+'+a.anzahl_wunsch+')':'';
+          // Fan "ja": Gesamtzahl der Karten; HSV "behalten_extra": Extra-Karten zusaetzlich zur eigenen
+          const extra=a.antwort==='ja'&&a.anzahl_wunsch>1?' ('+a.anzahl_wunsch+' Karten)':a.antwort==='behalten_extra'&&a.anzahl_wunsch>0?' (+'+a.anzahl_wunsch+' Extra)':'';
           const nk=a.antwort==='behalten_extra'&&a.nur_komplett?' <span style="color:#e67e22">[nur komplett]</span>':'';
           return '<span style="color:#333">'+name+extra+nk+'</span>';
         }).join(', ');
@@ -3537,7 +3538,7 @@ async function toggleSpielStatus(gid){
   const statusReihe=(m,dec)=>{
     if(!dec)return '<span style="color:#6c757d">'+m.benutzername+'</span>';
     const label=DEC_LABELS[dec.entscheidung]||dec.entscheidung;
-    const extra=['behalten_extra','ja'].includes(dec.entscheidung)&&dec.anzahl_wunsch>1?' (+'+dec.anzahl_wunsch+')':'';
+    const extra=dec.entscheidung==='ja'&&dec.anzahl_wunsch>1?' ('+dec.anzahl_wunsch+' Karten)':dec.entscheidung==='behalten_extra'&&dec.anzahl_wunsch>0?' (+'+dec.anzahl_wunsch+' Extra)':'';
     const color=DEC_COLORS[dec.entscheidung]||'#495057';
     return '<span style="color:'+color+';font-weight:500">'+m.benutzername+'</span>'
       +'<span style="color:#6c757d"> · '+label+extra+'</span>';
@@ -3569,7 +3570,7 @@ async function toggleSpielStatus(gid){
     html+='<div style="margin-bottom:6px">';
     html+='<span style="font-weight:600;color:'+g.color+'">'+g.label+':</span> ';
     html+=g.members.map(({m,dec})=>{
-      const extra=['behalten_extra','ja'].includes(dec.entscheidung)&&dec.anzahl_wunsch>1?' (+'+dec.anzahl_wunsch+')':'';
+      const extra=dec.entscheidung==='ja'&&dec.anzahl_wunsch>1?' ('+dec.anzahl_wunsch+' Karten)':dec.entscheidung==='behalten_extra'&&dec.anzahl_wunsch>0?' (+'+dec.anzahl_wunsch+' Extra)':'';
       return '<span style="color:#333">'+m.benutzername+extra+'</span>';
     }).join(', ');
     html+='</div>';
