@@ -1183,6 +1183,8 @@ function zdRender(){
     h+='<input type="number" id="zd-a-'+i+'" value="'+r.anzahl+'" min="0" max="10" oninput="zdSumme()" style="width:56px;padding:6px;border:1.5px solid var(--g300);border-radius:6px;font-size:13px;text-align:center">';
     h+='<select id="zd-v-'+i+'" style="min-width:150px;padding:6px;border:1.5px solid var(--g300);border-radius:6px;font-size:12px">'+zdMitgliedOptionen(r.von,'übernommen von: –')+'</select>';
     h+='<a href="#" title="Zeile entfernen" style="color:#CC0000;text-decoration:none;font-weight:700" onclick="zdRemove('+i+');return false;">✕</a>';
+    // Mehrere Karten von VERSCHIEDENEN Abgebenden: Zeile aufteilen (je Karte eine Zeile mit eigenem "übernommen von" und eigenem Platz)
+    if(r.anzahl>1)h+='<a href="#" title="Eine Karte abspalten, z.B. um sie von einer anderen Person zu übernehmen" style="font-size:12px;color:#0046AD;text-decoration:none;font-weight:600" onclick="zdSplit('+i+');return false;">⑂ 1 Karte von anderer Person</a>';
     h+=platzFelderHtml('zd',i,r.block,r.ring,r.reihe,r.sitz);
     h+='</div>';
   });
@@ -1194,6 +1196,14 @@ function zdRender(){
   zdSumme();
 }
 function zdAdd(){zdSync();window._zd.state.push({mitglied_id:'',anzahl:1,von:'',neu:true});zdRender();}
+function zdSplit(i){
+  zdSync();
+  const r=window._zd.state[i];
+  if(!r||r.anzahl<2)return;
+  r.anzahl-=1;
+  window._zd.state.splice(i+1,0,{mitglied_id:r.mitglied_id,anzahl:1,von:'',neu:false});
+  zdRender();
+}
 function zdRemove(i){zdSync();window._zd.state.splice(i,1);zdRender();}
 function zdCancel(){const d=document.getElementById('zut-dialog');if(d)d.remove();window._zd=null;}
 async function zdOk(){
