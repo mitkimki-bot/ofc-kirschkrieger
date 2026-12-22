@@ -1020,6 +1020,7 @@ async function renderAdminHSVBewerbungen(){
         // Aktions-Buttons
         html+='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">';
         html+='<button class="btn btn-sm btn-orange" onclick="sendeErinnerungAdmin(&quot;'+b.id+'&quot;)">Erinnerung senden</button>';
+        html+='<button class="btn btn-sm" style="background:#fd7e14;color:#fff;border-color:#fd7e14" onclick="zeigeNichtAntwortendeDialog(&quot;'+b.id+'&quot;)">Ohne Antwort eintragen</button>';
         html+='<button class="btn btn-sm" onclick="eintragManuel(&quot;'+b.id+'&quot;)">Manuell eintragen</button>';
         html+='<button class="btn btn-sm" style="background:#6f42c1;color:#fff;border-color:#6f42c1" onclick="eintragSponsor(&quot;'+b.id+'&quot;)">In Bewerbung markieren</button>';
         html+='<button class="btn btn-sm btn-green" onclick="erstelleZuteilungsvorschlag(&quot;'+b.id+'&quot;,'+b.heimspiel+')">Zuteilung vorschlagen</button>';
@@ -1319,6 +1320,83 @@ async function sendeErinnerungAdmin(bewId){
     );
   }
   toast(`Erinnerung an ${ohneAntwort.length} Mitglieder gesendet ✓`);
+}
+
+// ── Admin trägt für Mitglieder ein, die nicht rechtzeitig geantwortet haben (mit Mail + 2 Tage Änderungsfenster) ──
+const NA_LABELS={behalten_ofc:'Behalten (OFC)',behalten_ohne:'Ohne OFC (selbst kaufen)',abgeben:'Karte abgeben',ja:'Karte beantragt',nein:'Keine Karte'};
+async function zeigeNichtAntwortendeDialog(bewId){
+  const{data:bew}=await sb.from('hsv_bewerbungen').select('id,spiel_api_id,gegner,datum_text').eq('id',bewId).single();
+  if(!bew||!bew.spiel_api_id){toast('Spiel nicht verknüpft.');return;}
+  const sid=String(bew.spiel_api_id);
+  const{data:alleDec}=await sb.from('kartenentscheidungen').select('mitglied_id,spiel_id,spiel_api_id');
+  const beantwortet=new Set((alleDec||[]).filter(d=>String(d.spiel_api_id)===sid||String(d.spiel_id)===sid).map(d=>d.mitglied_id));
+  const offen=allMembers.filter(m=>m.typ!=='admin'&&m.status!=='ausstehend'&&!beantwortet.has(m.id))
+    .sort((a,b)=>(b.hsv_mitglied?1:0)-(a.hsv_mitglied?1:0)||displayName(a).localeCompare(displayName(b)));
+  if(!offen.length){toast('Alle Mitglieder haben für dieses Spiel geantwortet.');return;}
+  window._na={bewId,bew,sid,offen};
+  const old=document.getElementById('na-dialog');if(old)old.remove();
+  const div=document.createElement('div');
+  div.id='na-dialog';
+  div.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow:auto';
+  const st='padding:6px;border:1.5px solid var(--g300);border-radius:6px;font-size:13px';
+  let h='<div style="background:#fff;border-radius:12px;padding:20px;max-width:560px;width:100%;box-shadow:0 8px 32px rgba(0,0,0,.2)">';
+  h+='<div style="font-size:15px;font-weight:600;margin-bottom:4px">Ohne Antwort – HSV vs. '+bew.gegner+'</div>';
+  h+='<div style="font-size:12px;color:#6c757d;margin-bottom:12px">Wähle für jede Person die Entscheidung, die du eintragen willst. „– nicht eintragen –“ lässt sie unverändert. Alle Eingetragenen bekommen eine Mail und können bis <strong>48 Stunden</strong> nach dem Eintragen selbst ändern.</div>';
+  offen.forEach((m,i)=>{
+    const opts=m.hsv_mitglied?['behalten_ofc','behalten_ohne','abgeben']:['ja','nein'];
+    h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px;background:var(--g50);border-radius:6px;margin-bottom:6px">';
+    h+='<div style="flex:1;min-width:140px;font-size:13px"><strong>'+displayName(m)+'</strong> <span style="font-size:11px;color:#6c757d">'+(m.hsv_mitglied?'HSV':'Fan')+(m.email?'':' · keine E-Mail')+'</span></div>';
+    h+='<select id="na-d-'+i+'" onchange="naToggle('+i+')" style="'+st+'"><option value="">– nicht eintragen –</option>'+opts.map(o=>'<option value="'+o+'">'+NA_LABELS[o]+'</option>').join('')+'</select>';
+    if(!m.hsv_mitglied)h+='<select id="na-a-'+i+'" style="display:none;'+st+'"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>';
+    h+='</div>';
+  });
+  h+='<div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-green" onclick="naSpeichern()">Eintragen & Mails senden</button><button class="btn" onclick="document.getElementById(\'na-dialog\').remove();window._na=null">Abbrechen</button></div></div>';
+  div.innerHTML=h;
+  document.body.appendChild(div);
+}
+function naToggle(i){
+  const d=document.getElementById('na-d-'+i),a=document.getElementById('na-a-'+i);
+  if(a)a.style.display=(d&&d.value==='ja')?'':'none';
+}
+async function naSpeichern(){
+  const na=window._na;if(!na)return;
+  const eintraege=[];
+  na.offen.forEach((m,i)=>{
+    const d=document.getElementById('na-d-'+i);
+    if(!d||!d.value)return;
+    const a=document.getElementById('na-a-'+i);
+    eintraege.push({m,entscheidung:d.value,anzahl:(d.value==='ja'&&a)?(parseInt(a.value)||1):null});
+  });
+  if(!eintraege.length){toast('Keine Person ausgewählt.');return;}
+  if(!confirm(eintraege.length+' Person(en) eintragen und per Mail informieren? Sie können bis 48 Stunden danach selbst ändern.'))return;
+  const bis=new Date(Date.now()+48*60*60*1000);
+  const rows=eintraege.map(e=>{
+    const r={spiel_id:na.sid,spiel_api_id:na.sid,mitglied_id:e.m.id,entscheidung:e.entscheidung,vom_admin:true,aenderbar_bis:bis.toISOString()};
+    if(e.anzahl)r.anzahl_wunsch=e.anzahl;
+    return r;
+  });
+  const{error}=await sb.from('kartenentscheidungen').upsert(rows,{onConflict:'spiel_id,mitglied_id'});
+  if(error){toast('Fehler: '+error.message+' (SQL-Migration ausgeführt?)');return;}
+  const bisTxt=bis.toLocaleString('de-DE',{weekday:'long',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' Uhr';
+  const basis=window.location.origin+window.location.pathname;
+  const btn=(text,wert,m,farbe)=>`<a href="${basis}?bew=${wert}&mid=${m.id}&bid=${na.bewId}" style="display:block;background:${farbe};color:#fff;padding:10px;border-radius:8px;text-decoration:none;text-align:center;font-weight:bold;margin-bottom:8px">${text}</a>`;
+  let gesendet=0;
+  for(const e of eintraege){
+    const m=e.m;if(!m.email)continue;
+    const wahlTxt=NA_LABELS[e.entscheidung]+(e.anzahl>1?' ('+e.anzahl+' Karten)':'');
+    const alt=m.hsv_mitglied
+      ?[['Behalten (OFC)','behalten_ofc','#0046AD'],['Ohne OFC','behalten_ohne','#e67e22'],['Karte abgeben','abgeben','#CC0000']]
+      :[['Karte beantragen','ja','#0046AD'],['Keine Karte','nein','#6c757d']];
+    const buttons=alt.filter(x=>x[1]!==e.entscheidung).map(x=>btn(x[0],x[1],m,x[2])).join('');
+    await queueMail(m.email,'OFC Kirschkrieger – Wir haben für dich eingetragen: HSV vs. '+na.bew.gegner,
+      `<div style="font-family:sans-serif;max-width:480px;margin:0 auto"><div style="background:#0046AD;padding:20px;border-bottom:4px solid #CC0000"><h1 style="color:#fff;font-size:20px;margin:0">OFC Kirschkrieger</h1></div><div style="padding:24px"><p>Hallo <strong>${displayName(m)}</strong>,</p><p style="margin:12px 0">für <strong>HSV vs. ${na.bew.gegner}</strong> haben wir leider keine Antwort von dir bekommen. Damit die Bewerbung weiterlaufen kann, hat der Admin für dich eingetragen:</p><p style="margin:12px 0;font-size:16px;font-weight:bold;color:#0046AD">${wahlTxt}</p><p style="margin:12px 0;color:#842029;font-weight:500">Das kannst du noch bis ${bisTxt} ändern – danach ist die Auswahl fest.</p><div style="margin-top:14px">${buttons}</div><p style="font-size:12px;color:#adb5bd;margin-top:12px">Weitere Optionen findest du in der App.</p><p style="font-size:13px;color:#495057">${na.bew.datum_text||''}</p></div><div style="background:#0d0d0d;padding:14px;text-align:center"><p style="color:#adb5bd;font-size:12px;margin:0">OFC Kirschkrieger</p></div></div>`);
+    gesendet++;
+  }
+  const d=document.getElementById('na-dialog');if(d)d.remove();
+  window._na=null;
+  await renderAdminHSVBewerbungen();
+  renderGames();
+  toast(eintraege.length+' eingetragen, '+gesendet+' Mail(s) versendet ✓');
 }
 
 async function kopiereVVKLink(gid){
@@ -1664,8 +1742,21 @@ async function pruefeHSVSeiteManuel(){
 // URL-Param Handler für Bewerbungs-Links
 async function handleBewerbungsAntwort(antwort,mid,bid){
   // Schreibe in kartenentscheidungen
-  const{data:bewForUrl}=await sb.from('hsv_bewerbungen').select('gegner').eq('id',bid).single();
-    if(bewForUrl?.spiel_api_id){await sb.from('kartenentscheidungen').upsert({spiel_id:bewForUrl.spiel_api_id,spiel_api_id:bewForUrl.spiel_api_id,mitglied_id:mid,entscheidung:antwort},{onConflict:'spiel_id,mitglied_id'});}
+  // FIX 2026-12-22: Es wurde nur 'gegner' geladen, spiel_api_id war daher immer undefiniert -> die Antwort aus der
+  // Mail wurde nie gespeichert, obwohl "Deine Antwort wurde gespeichert" erschien.
+  const{data:bewForUrl}=await sb.from('hsv_bewerbungen').select('spiel_api_id,gegner').eq('id',bid).single();
+  const zeigeMeldung=(icon,titel,text)=>{document.body.innerHTML=`<div style="min-height:100vh;background:#0046AD;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;padding:20px"><div style="background:#fff;border-radius:12px;padding:32px;max-width:380px;text-align:center"><div style="font-size:48px;margin-bottom:16px">${icon}</div><h2 style="color:#0046AD;margin-bottom:10px">${titel}</h2><p style="color:#495057">${text}</p><a href="${APP_URL}" style="display:inline-block;margin-top:20px;background:#0046AD;color:#fff;padding:10px 24px;border-radius:8px;text-decoration:none">Zur App</a></div></div>`;};
+  if(!bewForUrl||!bewForUrl.spiel_api_id){zeigeMeldung('⚠️','Spiel nicht gefunden','Deine Antwort konnte nicht gespeichert werden. Bitte antworte direkt in der App.');return;}
+  const sidA=String(bewForUrl.spiel_api_id);
+  // Hat der Admin fuer die Person eingetragen und das Zeitfenster (2 Tage) ist vorbei, gilt der Link nicht mehr
+  const{data:vorher}=await sb.from('kartenentscheidungen').select('vom_admin,aenderbar_bis').eq('spiel_id',sidA).eq('mitglied_id',mid).maybeSingle();
+  if(vorher&&vorher.aenderbar_bis&&new Date(vorher.aenderbar_bis)<new Date()){
+    zeigeMeldung('⏰','Zeitfenster abgelaufen','Die Frist für Änderungen ist leider vorbei. Bei Fragen wende dich bitte an den Admin.');
+    return;
+  }
+  const{error:antwErr}=await sb.from('kartenentscheidungen').upsert({spiel_id:sidA,spiel_api_id:sidA,mitglied_id:mid,entscheidung:antwort},{onConflict:'spiel_id,mitglied_id'});
+  if(antwErr){zeigeMeldung('⚠️','Fehler','Deine Antwort konnte nicht gespeichert werden: '+antwErr.message);return;}
+  try{await sb.from('kartenentscheidungen').update({vom_admin:false}).eq('spiel_id',sidA).eq('mitglied_id',mid);}catch(e){}
   const labels={behalten_ofc:'Behalten (OFC)',behalten_extra:'Behalten + Extra',behalten_ohne:'Ohne OFC',abgeben:'Karte abgeben',ja:'Ja, dabei!',nein:'Nein, danke'};
   document.body.innerHTML=`<div style="min-height:100vh;background:#0046AD;display:flex;align-items:center;justify-content:center;font-family:Inter,sans-serif;padding:20px"><div style="background:#fff;border-radius:12px;padding:32px;max-width:380px;text-align:center"><div style="font-size:48px;margin-bottom:16px">${['ja','behalten_ofc','behalten_extra'].includes(antwort)?'✅':'↗️'}</div><h2 style="color:#0046AD;margin-bottom:10px">${labels[antwort]||antwort}</h2><p style="color:#495057">Deine Antwort wurde gespeichert.</p><a href="${APP_URL}" style="display:inline-block;margin-top:20px;background:#0046AD;color:#fff;padding:10px 24px;border-radius:8px;text-decoration:none">Zur App</a></div></div>`;
 }
@@ -1918,6 +2009,8 @@ async function renderGames(){
   const{data:allDec}=await sb.from('kartenentscheidungen').select('*');
   const{data:myDecs}=currentUser?await sb.from('kartenentscheidungen').select('*').eq('mitglied_id',currentUser.id):{data:[]};
   const myDecMap={};const myAnzMap={};const myNurKomplettMap={};(myDecs||[]).forEach(d=>{myDecMap[d.spiel_api_id||d.spiel_id]=d.entscheidung;myAnzMap[d.spiel_api_id||d.spiel_id]=d.anzahl_wunsch||1;myNurKomplettMap[d.spiel_api_id||d.spiel_id]=!!d.nur_komplett;});
+  // Vom Admin eingetragene Wahl (weil keine Antwort kam) + Zeitfenster, in dem die Person sie noch aendern kann
+  const myAdminMap={};(myDecs||[]).forEach(d=>{myAdminMap[d.spiel_api_id||d.spiel_id]={vom_admin:!!d.vom_admin,bis:d.aenderbar_bis||null};});
   const hsvIds=allMembers.filter(m=>m.hsv_mitglied&&m.typ!=='admin').map(m=>m.id);
   const{data:sps}=await sb.from('spiel_einstellungen').select('*');
   const spMap={};(sps||[]).forEach(s=>spMap[s.spiel_api_id]=s);
@@ -2051,7 +2144,13 @@ async function renderGames(){
     const meinSponsorAnzahl=mySponsorMap[gid];
     // Eingefroren: Frist (HSV-Bewerbungsfrist - 7 Tage) vorbei ODER die Bewerbung laeuft schon (Status "beantragt").
     // Keine HSV-Karten erhalten ("abgelaufen") oeffnet die Wahl wieder, "zugeteilt" bleibt gesperrt (eigener Kasten).
-    const istEingefroren=!istBewAbgelaufen&&!istZugeteilt&&(fristAbgelaufen||(hbG&&hbG.status==='beantragt'));
+    // Hat der Admin fuer die Person eingetragen (keine Antwort), darf sie 2 Tage lang trotz Frist noch aendern
+    const aEntry=myAdminMap[gid];
+    const adminFensterAktiv=!!(aEntry&&aEntry.bis&&new Date(aEntry.bis)>new Date());
+    const istEingefroren=!istBewAbgelaufen&&!istZugeteilt&&!adminFensterAktiv&&(fristAbgelaufen||(hbG&&hbG.status==='beantragt'));
+    const adminNote=(aEntry&&aEntry.vom_admin)?(adminFensterAktiv
+      ?`<div style="font-size:12px;margin-top:6px;color:#664d03;background:#fff3cd;border:1px solid #ffe69c;border-radius:6px;padding:6px 10px;display:inline-block">Vom Admin eingetragen, weil keine Antwort kam. <strong>Du kannst das noch bis ${new Date(aEntry.bis).toLocaleString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})} Uhr ändern.</strong></div>`
+      :`<div style="font-size:11px;margin-top:4px;color:#6c757d">Vom Admin eingetragen (keine Antwort).</div>`):'';
     const wunschKarte=['behalten_ofc','behalten_extra','ja'].includes(myDec);
     const eingefrorenTxt=meinSponsorAnzahl
       ?(meinSponsorAnzahl>1?meinSponsorAnzahl+' Karten sind':'Deine Karte ist')+' Teil der OFC-Bewerbung.'
@@ -2102,7 +2201,7 @@ async function renderGames(){
           </div>
         </div>`):''}
       </div>
-      ${myDec?`<div class="divider"></div><div style="font-size:12px;color:#6c757d">Deine Wahl: <strong style="color:${DEC_COLORS[myDec]}">${DEC_LABELS[myDec]}${myDec==='behalten_extra'&&myAnz>1?' (+'+myAnz+' Extra)':myDec==='ja'&&myAnz>1?' ('+myAnz+' Karten)':''}</strong>${myDec==='behalten_extra'&&myNurKomplett?'<br><span style="color:#e67e22;font-size:11px">Nur wenn komplett – sonst freier VVK</span>':''}</div>`:''}
+      ${myDec?`<div class="divider"></div><div style="font-size:12px;color:#6c757d">Deine Wahl: <strong style="color:${DEC_COLORS[myDec]}">${DEC_LABELS[myDec]}${myDec==='behalten_extra'&&myAnz>1?' (+'+myAnz+' Extra)':myDec==='ja'&&myAnz>1?' ('+myAnz+' Karten)':''}</strong>${myDec==='behalten_extra'&&myNurKomplett?'<br><span style="color:#e67e22;font-size:11px">Nur wenn komplett – sonst freier VVK</span>':''}${adminNote}</div>`:''}
       <div class="divider"></div>
       <div onclick="toggleSpielStatus('${gid}')" style="cursor:pointer;font-size:12px;color:#6c757d;user-select:none"><span id="toggle-icon-${gid}">▶</span> Wer ist dabei?</div>
       <div id="spiel-status-${gid}" style="display:none;margin-top:8px"></div>
@@ -2197,6 +2296,7 @@ async function zeigeKartenBeantragen(gid){
     document.body.appendChild(div);
   });
   if(!anzahl) return;
+  const bisFenster=await holeAenderbarBis(gid);
   await sb.from('kartenentscheidungen').delete().eq('spiel_id',gid).eq('mitglied_id',currentUser.id);
   await sb.from('kartenentscheidungen').insert({
     spiel_id:gid, spiel_api_id:gid,
@@ -2204,6 +2304,7 @@ async function zeigeKartenBeantragen(gid){
     entscheidung:'ja',
     anzahl_wunsch:anzahl
   });
+  await markiereSelbstGeaendert(gid,bisFenster);
   await loadMembers(); renderGames(); renderStats();
   setTimeout(ladeHSVBewerbungsFristen, 300);
   toast(anzahl+' Karte'+(anzahl>1?'n':'')+' beantragt ✓');
@@ -2245,17 +2346,35 @@ async function zeigeTicketMitAnzahl(gid, dec){
 async function setTicketMitAnzahl(gid,dec,anzahl,nurKomplett){
   try{
     // Erst löschen dann neu einfügen um anzahl_wunsch korrekt zu setzen
+    const bisFenster=await holeAenderbarBis(gid);
     await sb.from('kartenentscheidungen').delete().eq('spiel_id',gid).eq('mitglied_id',currentUser.id);
     const{error}=await sb.from('kartenentscheidungen').insert({spiel_id:gid,spiel_api_id:gid,mitglied_id:currentUser.id,entscheidung:dec,anzahl_wunsch:anzahl,nur_komplett:!!nurKomplett});
     if(error){toast('Fehler: '+error.message);return;}
+    await markiereSelbstGeaendert(gid,bisFenster);
     await loadMembers();renderGames();renderStats();
     setTimeout(ladeHSVBewerbungsFristen,300);
     toast('Behalten + Extra ('+anzahl+')'+(nurKomplett?' – nur wenn komplett':'')+' ✓');
   }catch(e){toast('Fehler: '+e.message);}
 }
 
+// Hat der Admin fuer die Person eingetragen (keine Antwort), gilt ein Aenderungs-Zeitfenster (aenderbar_bis).
+// Aendert die Person selbst, ist es nicht mehr "vom Admin" - das Zeitfenster bleibt aber bis zum Ablauf erhalten.
+// Fehler (z.B. Spalten noch nicht angelegt) werden bewusst ignoriert, damit normale Auswahlen nie blockiert werden.
+async function holeAenderbarBis(gid){
+  try{
+    const{data}=await sb.from('kartenentscheidungen').select('aenderbar_bis').eq('spiel_id',gid).eq('mitglied_id',currentUser.id).maybeSingle();
+    return (data&&data.aenderbar_bis)||null;
+  }catch(e){return null;}
+}
+async function markiereSelbstGeaendert(gid,bis){
+  try{
+    await sb.from('kartenentscheidungen').update(bis?{vom_admin:false,aenderbar_bis:bis}:{vom_admin:false}).eq('spiel_id',gid).eq('mitglied_id',currentUser.id);
+  }catch(e){}
+}
+
 async function setTicket(gid,dec){
   await sb.from('kartenentscheidungen').upsert({spiel_id:gid,spiel_api_id:gid,mitglied_id:currentUser.id,entscheidung:dec},{onConflict:'spiel_id,mitglied_id'});
+  await markiereSelbstGeaendert(gid,null);
   toast(DEC_LABELS[dec]);renderGames();
 }
 
@@ -2313,7 +2432,8 @@ async function renderKarten(){
       // Keine HSV-Karten erhalten (Bewerbung abgelaufen) -> Entscheidung wieder offen, nicht mehr eingefroren
       const bewAbgelaufenKarten=abgelaufenKartenIds.has(String(gid));
       const fristEff=bewFristMap[String(gid)]||(sp&&sp.frist_pool_bis)||null;
-      const fristAbgelaufen=!bewAbgelaufenKarten&&((!!fristEff&&new Date(fristEff)<new Date())||beantragtKartenIds.has(String(gid)));
+      const adminFensterKarten=(myDecs||[]).some(d=>String(d.spiel_api_id||d.spiel_id)===String(gid)&&d.aenderbar_bis&&new Date(d.aenderbar_bis)>new Date());
+      const fristAbgelaufen=!bewAbgelaufenKarten&&!adminFensterKarten&&((!!fristEff&&new Date(fristEff)<new Date())||beantragtKartenIds.has(String(gid)));
       const fristStr=fristEff?`bis ${new Date(fristEff).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})} Uhr`:'';
       const reqs=(allDecs||[]).filter(d=>(d.spiel_api_id===gid||d.spiel_id===gid)&&d.entscheidung==='abgeben');
       const verf=sp&&sp.vergabe_verfahren==='los'?'Losverfahren':sp&&sp.vergabe_verfahren==='rotation'?'Rotation':'Fairness';
