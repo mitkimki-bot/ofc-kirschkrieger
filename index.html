@@ -423,6 +423,17 @@ body{font-family:'Inter',sans-serif;background:var(--g100);color:var(--g900);min
           <div><label>HSV-Infos vom OFC</label><small>E-Mail mit Informationen vom HSV</small></div>
           <label class="toggle"><input type="checkbox" id="profil-opt-info"><span class="toggle-slider"></span></label>
         </div>
+        <div class="divider"></div>
+        <strong style="font-size:13px;display:block;margin-bottom:10px">Kalender-Einladungen:</strong>
+        <div class="toggle-wrap">
+          <div><label>Automatisch für alle Spiele einladen</label><small>Termine kommen als Google-Kalender-Einladung per Mail. Einzelne Spiele kannst du auf der Spielkarte abwählen.</small></div>
+          <label class="toggle"><input type="checkbox" id="profil-kal-auto"><span class="toggle-slider"></span></label>
+        </div>
+        <div style="font-size:13px;margin:6px 0 16px;display:flex;gap:14px;flex-wrap:wrap">
+          <label><input type="checkbox" id="profil-kal-frist"> Interne Bewerbungsfrist</label>
+          <label><input type="checkbox" id="profil-kal-vvk"> VVK-Termine</label>
+          <label><input type="checkbox" id="profil-kal-spieltag"> Spieltag</label>
+        </div>
         <button class="btn btn-primary" onclick="saveProfile()">Profil speichern</button>
       </div>
 
@@ -1399,6 +1410,52 @@ async function naSpeichern(){
   toast(eintraege.length+' eingetragen, '+gesendet+' Mail(s) versendet ✓');
 }
 
+// ── Kalender-Einladungen (Opt-in pro Mitglied und Spiel) ──
+function kalenderEffektiv(gid){
+  const a=(window._kalAbos||{})[String(gid)];
+  if(a)return{frist:!!a.frist,vvk:!!a.vvk,spieltag:!!a.spieltag,explizit:true};
+  if(currentUser&&currentUser.kalender_auto){
+    const t=(currentUser.kalender_typen||'frist,vvk,spieltag').split(',');
+    return{frist:t.includes('frist'),vvk:t.includes('vvk'),spieltag:t.includes('spieltag'),explizit:false};
+  }
+  return{frist:false,vvk:false,spieltag:false,explizit:false};
+}
+function kalenderButtonHtml(gid){
+  if(!currentUser||currentUser.typ==='admin'&&!currentUser.email)return'';
+  const e=kalenderEffektiv(gid);
+  const aktiv=e.frist||e.vvk||e.spieltag;
+  return `<div style="margin-top:6px"><button class="btn btn-sm" style="font-size:11px;${aktiv?'background:#d1e7dd;border-color:#a3cfbb;color:#0a3622':'border:1.5px solid var(--g300);background:#fff'}" onclick="zeigeKalenderDialog('${gid}')">📅 ${aktiv?'Im Kalender ✓':'In meinen Kalender'}</button></div>`;
+}
+function zeigeKalenderDialog(gid){
+  if(!currentUser.email){toast('Bitte zuerst eine E-Mail-Adresse im Profil eintragen.');return;}
+  const e=kalenderEffektiv(gid);
+  const preset=(e.frist||e.vvk||e.spieltag)?e:{frist:true,vvk:true,spieltag:true};
+  const old=document.getElementById('kal-dialog');if(old)old.remove();
+  const div=document.createElement('div');
+  div.id='kal-dialog';
+  div.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+  div.innerHTML=`<div style="background:#fff;border-radius:12px;padding:20px;max-width:380px;width:100%;box-shadow:0 8px 32px rgba(0,0,0,.2)">
+    <div style="font-size:15px;font-weight:600;margin-bottom:4px">📅 Kalender-Einladung</div>
+    <div style="font-size:12px;color:#6c757d;margin-bottom:12px">Du bekommst eine Google-Kalender-Einladung an ${currentUser.email}. Änderungen (z. B. genaue Anstoßzeit) werden automatisch nachgezogen. Nur der genaue Spieltag blockiert deine Zeit, alles andere steht als „frei“ im Kalender. Die Einladung kommt innerhalb weniger Minuten.</div>
+    <label style="display:block;font-size:13px;margin-bottom:6px"><input type="checkbox" id="kal-frist" ${preset.frist?'checked':''}> Interne Bewerbungsfrist</label>
+    <label style="display:block;font-size:13px;margin-bottom:6px"><input type="checkbox" id="kal-vvk" ${preset.vvk?'checked':''}> VVK-Termine (Mitglieder- und freier VVK)</label>
+    <label style="display:block;font-size:13px;margin-bottom:14px"><input type="checkbox" id="kal-spieltag" ${preset.spieltag?'checked':''}> Spieltag</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-green" onclick="speichereKalender('${gid}')">Speichern</button>${(e.frist||e.vvk||e.spieltag)?`<button class="btn" onclick="speichereKalender('${gid}',true)">Nicht mehr einladen</button>`:''}<button class="btn" onclick="document.getElementById('kal-dialog').remove()">Abbrechen</button></div>
+  </div>`;
+  document.body.appendChild(div);
+}
+async function speichereKalender(gid,entfernen){
+  const v=id=>!entfernen&&document.getElementById(id).checked;
+  const row={mitglied_id:String(currentUser.id),spiel_api_id:String(gid),frist:v('kal-frist'),vvk:v('kal-vvk'),spieltag:v('kal-spieltag')};
+  const{error}=await sb.from('kalender_abos').upsert(row,{onConflict:'mitglied_id,spiel_api_id'});
+  if(error){toast('Fehler: '+error.message+' (SQL-Migration ausgeführt?)');return;}
+  const d=document.getElementById('kal-dialog');if(d)d.remove();
+  window._kalAbos=window._kalAbos||{};
+  window._kalAbos[String(gid)]=row;
+  renderGames();
+  toast(entfernen?'Einladung wird entfernt ✓':'Gespeichert – Einladung kommt in wenigen Minuten ✓');
+}
+
 async function kopiereVVKLink(gid){
   const el=document.getElementById('vvk-link-'+gid);
   if(!el)return;
@@ -1951,6 +2008,12 @@ async function renderGames(){
   // HSV Bewerbungen direkt laden für Box-Anzeige + Spielkategorie (vor der Filterung, da "Abgelaufene"
   // und "Keine OFC-Bewerbung moeglich" jetzt eine eigene Ansicht bekommen statt bei "Kommende" zu stehen)
   const{data:hsvBewsRG}=await sb.from('hsv_bewerbungen').select('spiel_api_id,spieltag,gegner,heimspiel,bewerbungsfrist,status,spielkategorie,min_karten,max_karten').in('status',['offen','beantragt','keine_ofc','zugeteilt','abgelaufen']);
+  // Kalender-Abos des Nutzers (Fehler ignorieren, falls Tabelle noch fehlt)
+  window._kalAbos={};
+  try{
+    const{data:kalD,error:kalE}=await sb.from('kalender_abos').select('spiel_api_id,frist,vvk,spieltag').eq('mitglied_id',currentUser.id);
+    if(!kalE)(kalD||[]).forEach(a=>{window._kalAbos[String(a.spiel_api_id)]=a;});
+  }catch(e){}
   const hsvBewMap={};
   // Gibt es zu einem Spiel mehrere Bewerbungs-Eintraege (z.B. eine Dublette mit Status "abgelaufen" vom
   // Seiten-Scraper), gewinnt der aussagekraeftigste: zugeteilt > beantragt > offen > keine_ofc > abgelaufen.
@@ -2175,6 +2238,7 @@ async function renderGames(){
           </div>
           ${fristStr&&!istVorbei?`<div style="font-size:11px;color:${fristAbgelaufen?'#842029':'var(--g500)'};margin-top:4px">${fristStr}${fristAbgelaufen?' - ABGELAUFEN':''}</div>`:''}
           ${vvkInfoHtml(g)}
+          ${!istVorbei?kalenderButtonHtml(gid):''}
           ${(()=>{const hb=hbG;let html='';if(hb){if(hb.status==='keine_ofc'){html+='<div style="font-size:11px;color:#6c757d;margin-top:5px;background:#f8f9fa;border:1px solid #dee2e6;padding:3px 8px;border-radius:4px;display:inline-block">Keine OFC-Bewerbung möglich</div>';}else if(hb.status==='abgelaufen'){const betroffen=meinSponsorAnzahl>0||['behalten_ofc','behalten_extra','ja'].includes(myDec);if(betroffen){html+='<div style="font-size:12px;font-weight:500;color:#0a3622;margin-top:5px;background:#d1e7dd;border:1px solid #a3cfbb;padding:6px 10px;border-radius:6px;display:inline-block">Leider keine Karten vom HSV erhalten – bitte jetzt selbst über den Vorverkauf (VVK) eine Karte erwerben.</div>';}else{html+='<div style="font-size:11px;color:#6c757d;margin-top:5px;background:#f8f9fa;border:1px solid #dee2e6;padding:3px 8px;border-radius:4px;display:inline-block">Bewerbungsfrist abgelaufen – keine OFC-Bewerbung erfolgt</div>';}}else if(hb.status!=='zugeteilt'){const f=new Date(hb.bewerbungsfrist);const abg=f<new Date();if(!abg){const fi=new Date(f);fi.setDate(fi.getDate()-7);html+='<div style="font-size:11px;font-weight:500;color:#842029;margin-top:5px;background:#fff3cd;padding:3px 8px;border-radius:4px;display:inline-block">HSV-Bewerbung: bis '+fi.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'})+' entscheiden</div>';}}}const spielKat=g.spielkategorie||(hb&&hb.spielkategorie);if(spielKat){html+=' <button onclick="zeigePreisPopup(\''+spielKat+'\',\''+g.heimteam+' vs. '+g.gastteam+'\')" style="font-size:11px;font-weight:600;color:#fff;margin-top:5px;background:#0046AD;border:none;padding:3px 10px;border-radius:4px;cursor:pointer">Kat. '+spielKat+' – Preise</button>';}if(hb&&(hb.min_karten||hb.max_karten)){const minK=hb.min_karten||0;const maxK=hb.max_karten||0;const kartStr=minK===maxK?minK+' Karten':minK+'-'+maxK+' Karten';html+='<div style="font-size:11px;color:#0046AD;margin-top:5px;background:#dbeafe;padding:3px 8px;border-radius:4px;display:inline-block;margin-left:4px">Verfügbare Karten für die Bewerbung: '+kartStr+'</div>';}return html;})()} 
 
         </div>
@@ -2548,6 +2612,11 @@ function renderProfile(){
   document.getElementById('profil-email').value=currentUser.email||'';
   document.getElementById('profil-opt-spieltag').checked=currentUser.opt_spieltag!==false;
   document.getElementById('profil-opt-info').checked=currentUser.opt_hsv_info!==false;
+  const kt=(currentUser.kalender_typen||'frist,vvk,spieltag').split(',');
+  document.getElementById('profil-kal-auto').checked=!!currentUser.kalender_auto;
+  document.getElementById('profil-kal-frist').checked=kt.includes('frist');
+  document.getElementById('profil-kal-vvk').checked=kt.includes('vvk');
+  document.getElementById('profil-kal-spieltag').checked=kt.includes('spieltag');
   const mgnrEl=document.getElementById('profil-mgnr-display');
   if(mgnrEl)mgnrEl.textContent=currentUser.mitgliedsnummer?'Mitgliedsnummer: '+currentUser.mitgliedsnummer:'';
   const mgnrInput=document.getElementById('profil-mgnr');
@@ -2610,6 +2679,16 @@ async function saveProfile(){
     if(np){upd.passwort=await hashPassword(np);}
     const{error}=await sb.from('mitglieder').update(upd).eq('id',currentUser.id);
     if(error){toast('Fehler: '+error.message);return;}
+
+    // Kalender-Einstellungen separat (Fehler ignorieren, falls SQL-Migration noch fehlt)
+    try{
+      const kTypen=['frist','vvk','spieltag'].filter(t=>document.getElementById('profil-kal-'+t).checked).join(',');
+      const kUpd={kalender_auto:document.getElementById('profil-kal-auto').checked,kalender_typen:kTypen};
+      const{error:kErr}=await sb.from('mitglieder').update(kUpd).eq('id',currentUser.id);
+      if(!kErr)Object.assign(currentUser,kUpd);
+      else toast('Kalender-Einstellung nicht gespeichert (SQL-Migration ausgeführt?)');
+      if(kUpd.kalender_auto&&!email)toast('Für Kalender-Einladungen brauchst du eine E-Mail-Adresse.');
+    }catch(e){}
 
     // Mitgliedsnummer neu eingetragen + noch kein HSV-Mitglied → Antrag auslösen
     const hatteKeineMgnr=!currentUser.mitgliedsnummer;
