@@ -831,7 +831,7 @@ async function doLogin(){
   if(window._pendingVVKLive){showVVKLiveFullscreen(window._pendingVVKLive);return;}
   showApp();
   window._ub.bannerGezeigt=false;
-  pruefeLoginHinweis();
+  zeigeInfoFenster();
 }
 
 document.addEventListener('DOMContentLoaded',()=>{
@@ -1586,6 +1586,43 @@ async function renderUeberblick(nurAnsicht){
   }catch(e){
     el.innerHTML='<div class="error-box">Überblick konnte nicht geladen werden: '+e.message+'</div>';
   }
+}
+
+// ── Info-Fenster "Neu in der App" (einmalig pro Mitglied und Version) ──
+// BEI JEDEM UPDATE MIT NEUIGKEITEN: INFO_VERSION aendern und INFO_NEU anpassen -> alle sehen es einmal beim naechsten Login.
+const INFO_VERSION='2026-12-22';
+const INFO_TITEL='Neu in der OFC-App';
+const INFO_NEU=[
+  {icon:'📋',titel:'Neuer Tab „Überblick"',text:'Hier siehst du auf einen Blick, wo du noch entscheiden musst, wann der Vorverkauf startet und alle Termine als Kalender (Monat oder Agenda). Er ist gerade noch in der Testphase.'},
+  {icon:'📅',titel:'Termine in deinen Kalender',text:'Bei jedem Spiel gibt es den Button „In meinen Kalender". Du bekommst dann eine Google-Kalender-Einladung für die interne Frist, den VVK und den Spieltag. Wer will, stellt es im Profil auf „automatisch für alle Spiele". Alle Termine außer dem genauen Spieltag stehen als „frei" in deinem Kalender.'},
+  {icon:'🔔',titel:'Erinnerung beim Login',text:'Wenn du bei einem Spiel noch nicht entschieden hast, weist dich die App nach dem Einloggen darauf hin.'},
+  {icon:'✉️',titel:'Vom Admin eingetragen',text:'Hast du nicht rechtzeitig geantwortet, kann der Admin für dich eintragen. Du bekommst dann eine Mail und kannst deine Wahl noch 48 Stunden lang selbst ändern.'}
+];
+async function zeigeInfoFenster(){
+  try{
+    if(!currentUser)return pruefeLoginHinweis();
+    let gesehen=currentUser.info_gesehen||null;
+    try{if(!gesehen)gesehen=localStorage.getItem('ofc_info_'+currentUser.id);}catch(e){}
+    if(gesehen===INFO_VERSION)return pruefeLoginHinweis();
+    const old=document.getElementById('info-fenster');if(old)old.remove();
+    const div=document.createElement('div');
+    div.id='info-fenster';
+    div.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px';
+    div.innerHTML=`<div style="background:#fff;border-radius:14px;max-width:520px;width:100%;max-height:90vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.3)">
+      <div style="background:#0046AD;border-bottom:4px solid #CC0000;padding:16px 20px;border-radius:14px 14px 0 0"><div style="color:#fff;font-size:18px;font-weight:600">${INFO_TITEL}</div></div>
+      <div style="padding:16px 20px">${INFO_NEU.map(i=>`<div style="display:flex;gap:12px;margin-bottom:14px"><div style="font-size:22px;line-height:1.2">${i.icon}</div><div><div style="font-size:14px;font-weight:600">${i.titel}</div><div style="font-size:13px;color:#495057;margin-top:2px">${i.text}</div></div></div>`).join('')}
+        <div style="text-align:right;margin-top:6px"><button class="btn btn-primary" onclick="schliesseInfoFenster()">OK</button></div></div></div>`;
+    document.body.appendChild(div);
+  }catch(e){pruefeLoginHinweis();}
+}
+async function schliesseInfoFenster(){
+  const d=document.getElementById('info-fenster');if(d)d.remove();
+  try{localStorage.setItem('ofc_info_'+currentUser.id,INFO_VERSION);}catch(e){}
+  try{
+    const{error}=await sb.from('mitglieder').update({info_gesehen:INFO_VERSION}).eq('id',currentUser.id);
+    if(!error)currentUser.info_gesehen=INFO_VERSION;
+  }catch(e){}
+  pruefeLoginHinweis();
 }
 
 // Hinweis direkt nach dem Login: wie viele Spiele sind noch nicht entschieden?
