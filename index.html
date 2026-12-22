@@ -34,6 +34,26 @@ body{font-family:'Inter',sans-serif;background:var(--g100);color:var(--g900);min
 .nav-inner button.active{color:#fff;border-bottom-color:var(--red)}
 .app-main{max-width:960px;margin:0 auto;padding:24px 16px}
 .section{display:none}.section.active{display:block}
+.app-main.wide{max-width:1200px}
+.ub-grid{display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:900px){.ub-grid{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}}
+.ub-box{background:#fff;border:1px solid var(--g200);border-radius:var(--radius);padding:16px 18px}
+.ub-todo{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 12px;border-radius:8px;margin-bottom:8px;border-left:4px solid var(--g300);background:var(--g50)}
+.ub-todo.rot{border-left-color:#CC0000;background:#fff5f5}
+.ub-todo.gelb{border-left-color:#fd7e14;background:#fff8e6}
+.ub-todo.blau{border-left-color:#0046AD;background:#eef4ff}
+.ub-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.ub-cal .kopf{font-size:11px;font-weight:600;color:#6c757d;text-align:center;padding:4px 0}
+.ub-tag{min-height:52px;border:1px solid var(--g200);border-radius:6px;padding:3px 4px;cursor:pointer;background:#fff;font-size:11px;display:flex;flex-direction:column;gap:2px}
+.ub-tag.leer{background:transparent;border:none;cursor:default}
+.ub-tag.heute{border:2px solid #0046AD}
+.ub-tag.sel{background:#eef4ff}
+.ub-tag .pt{display:flex;gap:3px;flex-wrap:wrap}
+.ub-pt{width:9px;height:9px;border-radius:50%;display:inline-block}
+.ub-ev{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--g100);font-size:13px}
+.ub-seg button{padding:5px 12px;border:1.5px solid var(--g300);background:#fff;font-size:12px;cursor:pointer}
+.ub-seg button.active{background:#0046AD;color:#fff;border-color:#0046AD}
+.ub-badge{background:#CC0000;color:#fff;border-radius:999px;font-size:10px;padding:1px 6px;margin-left:4px;vertical-align:middle}
 .full-page{min-height:100vh;background:var(--blue);display:none;flex-direction:column;align-items:center;justify-content:center;padding:20px}
 .full-page.active{display:flex}
 .full-page-card{background:#fff;border-radius:var(--radius);width:100%;max-width:440px;overflow:hidden;max-height:90vh;overflow-y:auto}
@@ -321,10 +341,10 @@ body{font-family:'Inter',sans-serif;background:var(--g100);color:var(--g900);min
   <nav class="app-nav">
     <div class="nav-inner">
       <button class="active" onclick="showTab('spiele',this)">Spielplan</button>
+      <button id="ub-nav-btn" onclick="showTab('ueberblick',this)">Überblick <span style="font-size:9px;opacity:.7">neu</span><span id="ub-nav-badge"></span></button>
       <button onclick="showTab('stats',this)">Statistik</button>
       <button onclick="showTab('info',this)">Info & Regeln</button>
       <button id="hsv-karten-nav-btn" onclick="showTab('bewerbungen',this)" style="display:none">HSV Bewerbungen</button>
-  }
       <button onclick="showTab('profil',this)">Mein Profil</button>
       <button id="admin-nav-btn" onclick="showTab('admin',this)" style="display:none">Admin</button>
     </div>
@@ -348,6 +368,12 @@ body{font-family:'Inter',sans-serif;background:var(--g100);color:var(--g900);min
       </div>
       <div id="api-status" class="api-status"></div>
       <div id="games-list"><div class="loading"><div class="spinner"></div><br>Lade Spielplan...</div></div>
+    </div>
+
+    <!-- ÜBERBLICK (neu, Testphase) -->
+    <div id="tab-ueberblick" class="section">
+      <div class="section-heading">Mein Überblick</div>
+      <div id="ueberblick-content"><div class="loading"><div class="spinner"></div></div></div>
     </div>
 
     <!-- KARTEN -->
@@ -804,6 +830,8 @@ async function doLogin(){
   if(needsAGB)return;
   if(window._pendingVVKLive){showVVKLiveFullscreen(window._pendingVVKLive);return;}
   showApp();
+  window._ub.bannerGezeigt=false;
+  pruefeLoginHinweis();
 }
 
 document.addEventListener('DOMContentLoaded',()=>{
@@ -1410,6 +1438,177 @@ async function naSpeichern(){
   toast(eintraege.length+' eingetragen, '+gesendet+' Mail(s) versendet ✓');
 }
 
+// ══ ÜBERBLICK (neu, Testphase): Aufgaben + Kalender + Login-Hinweis ══
+window._ub={monat:null,ansicht:'monat',auswahl:null,daten:null,bannerGezeigt:false};
+const ubTag=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const ubZeit=d=>d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})+' Uhr';
+const ubDatum=d=>d.toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit'});
+function ubInTagen(d){
+  const a=new Date();a.setHours(0,0,0,0);const b=new Date(d);b.setHours(0,0,0,0);
+  const n=Math.round((b-a)/86400000);
+  return n<=0?'heute':n===1?'morgen':'in '+n+' Tagen';
+}
+const UB_TYP={
+  frist:{farbe:'#CC0000',icon:'⏰',label:'Entscheidungsfrist'},
+  vvk_mitgl:{farbe:'#0046AD',icon:'🎟️',label:'Mitglieder-VVK'},
+  vvk_frei:{farbe:'#0d6efd',icon:'🎟️',label:'Freier VVK'},
+  spieltag:{farbe:'#198754',icon:'⚽',label:'Spieltag'}
+};
+
+async function ladeUeberblickDaten(){
+  const jetzt=new Date();
+  const spiele=apiGames.filter(g=>g.status!=='FINISHED'&&(new Date(g.datum_iso).getTime()+3*3600000)>jetzt.getTime());
+  const{data:bews}=await sb.from('hsv_bewerbungen').select('spiel_api_id,bewerbungsfrist,status').in('status',['offen','beantragt','keine_ofc','zugeteilt','abgelaufen']);
+  const rang={zugeteilt:4,beantragt:3,offen:2,keine_ofc:1,abgelaufen:0};
+  const bewMap={};
+  (bews||[]).forEach(b=>{if(!b.spiel_api_id)return;const a=bewMap[b.spiel_api_id];if(!a||(rang[b.status]||0)>=(rang[a.status]||0))bewMap[b.spiel_api_id]=b;});
+  const{data:decs}=await sb.from('kartenentscheidungen').select('*').eq('mitglied_id',currentUser.id);
+  const decMap={};(decs||[]).forEach(d=>{decMap[String(d.spiel_api_id||d.spiel_id)]=d;});
+
+  const events=[],todos=[];
+  spiele.forEach(g=>{
+    const gid=String(g.api_id);
+    const titel=g.heimteam==='Hamburger SV'?'HSV – '+g.gastteam:g.heimteam+' – HSV';
+    const bew=bewMap[gid],dec=decMap[gid];
+    const frist=(bew&&bew.bewerbungsfrist&&bew.status==='offen')?interneFrist(bew.bewerbungsfrist):null;
+    const fristOffen=frist&&frist>jetzt;
+    const mitZeit=d=>d.getHours()!==0||d.getMinutes()!==0;
+    if(fristOffen)events.push({ts:frist,typ:'frist',gid,titel,zeit:ubZeit(frist)});
+    const heuteStart=new Date(jetzt.getFullYear(),jetzt.getMonth(),jetzt.getDate());
+    if(g.mitgl_vvk_datum&&new Date(g.mitgl_vvk_datum)>=heuteStart){const d=new Date(g.mitgl_vvk_datum);events.push({ts:d,typ:'vvk_mitgl',gid,titel,zeit:mitZeit(d)?ubZeit(d):''});}
+    if(g.freier_vvk_datum&&new Date(g.freier_vvk_datum)>=heuteStart){const d=new Date(g.freier_vvk_datum);events.push({ts:d,typ:'vvk_frei',gid,titel,zeit:mitZeit(d)?ubZeit(d):''});}
+    const sd=new Date(g.datum_iso);
+    events.push({ts:sd,typ:'spieltag',gid,titel,zeit:g.offiziell?ubZeit(sd):'',platzhalter:!g.offiziell});
+
+    // Aufgaben
+    if(fristOffen&&!dec){
+      const tage=Math.ceil((frist-jetzt)/86400000);
+      todos.push({prio:0,sort:frist.getTime(),farbe:'rot',gid,titel,text:'Noch nicht entschieden – Frist '+ubDatum(frist)+' ('+ubInTagen(frist)+')',btn:'Jetzt entscheiden'});
+    }else if(dec&&dec.vom_admin&&dec.aenderbar_bis&&new Date(dec.aenderbar_bis)>jetzt){
+      const b=new Date(dec.aenderbar_bis);
+      todos.push({prio:1,sort:b.getTime(),farbe:'gelb',gid,titel,text:'Vom Admin eingetragen ('+(DEC_LABELS[dec.entscheidung]||dec.entscheidung)+') – änderbar bis '+ubDatum(b)+', '+ubZeit(b),btn:'Prüfen / ändern'});
+    }
+    const vvkNoetig=dec&&(dec.entscheidung==='behalten_ohne'||((['behalten_ofc','behalten_extra','ja'].includes(dec.entscheidung))&&bew&&(bew.status==='abgelaufen'||bew.status==='keine_ofc')));
+    if(vvkNoetig){
+      [['Mitglieder-VVK',g.mitgl_vvk_datum],['Freier VVK',g.freier_vvk_datum]].forEach(v=>{
+        if(!v[1])return;const d=new Date(v[1]);
+        const diff=(d-jetzt)/86400000;
+        if(diff>-1&&diff<=14)todos.push({prio:2,sort:d.getTime(),farbe:'blau',gid,titel,text:v[0]+' startet '+ubDatum(d)+(mitZeit(d)?', '+ubZeit(d):'')+' ('+ubInTagen(d)+') – du musst selbst kaufen',btn:'Zum Spiel'});
+      });
+    }
+  });
+  events.sort((a,b)=>a.ts-b.ts);
+  todos.sort((a,b)=>a.prio-b.prio||a.sort-b.sort);
+  window._ub.daten={events,todos,offen:todos.filter(t=>t.prio<=1).length};
+  return window._ub.daten;
+}
+
+function ubZumSpiel(gid){
+  showTab('spiele',document.querySelector('.nav-inner button'));
+  const fb=[...document.querySelectorAll('.filter-btn')].find(b=>/'upcoming'/.test(b.getAttribute('onclick')||''));
+  if(fb&&gameFilter!=='upcoming'&&gameFilter!=='alle')setFilter('upcoming',fb);
+  setTimeout(()=>{
+    const el=document.querySelector('[data-gid="'+gid+'"]');
+    if(!el)return;
+    el.scrollIntoView({behavior:'smooth',block:'center'});
+    el.style.transition='box-shadow .3s';el.style.boxShadow='0 0 0 3px #CC0000';
+    setTimeout(()=>{el.style.boxShadow='';},2800);
+  },900);
+}
+
+function ubSetAnsicht(a){window._ub.ansicht=a;renderUeberblick(true);}
+function ubMonatWechsel(n){const m=window._ub.monat;window._ub.monat=new Date(m.getFullYear(),m.getMonth()+n,1);window._ub.auswahl=null;renderUeberblick(true);}
+function ubTagWaehlen(k){window._ub.auswahl=(window._ub.auswahl===k)?null:k;renderUeberblick(true);}
+
+function ubEventHtml(e,mitDatum){
+  const t=UB_TYP[e.typ];
+  const zeit=e.platzhalter?'Uhrzeit noch offen':e.zeit;
+  return `<div class="ub-ev"><div style="flex:1;min-width:180px"><span style="color:${t.farbe};font-weight:600">${t.icon} ${t.label}</span>${e.platzhalter?' <span style="font-size:11px;color:#6c757d">(Termin offen)</span>':''}<br>${mitDatum?'<span style="color:#6c757d">'+ubDatum(e.ts)+(zeit?' · '+zeit:'')+'</span> – ':(zeit?'<span style="color:#6c757d">'+zeit+'</span> – ':'')}${e.titel}</div><button class="btn btn-sm" onclick="ubZumSpiel('${e.gid}')">Zum Spiel</button></div>`;
+}
+
+function ubMonatHtml(events){
+  const ub=window._ub;
+  if(!ub.monat){const n=new Date();ub.monat=new Date(n.getFullYear(),n.getMonth(),1);}
+  const y=ub.monat.getFullYear(),mo=ub.monat.getMonth();
+  const proTag={};events.forEach(e=>{(proTag[ubTag(e.ts)]=proTag[ubTag(e.ts)]||[]).push(e);});
+  const heute=ubTag(new Date());
+  const offset=(new Date(y,mo,1).getDay()+6)%7;
+  const tage=new Date(y,mo+1,0).getDate();
+  let h=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><button class="btn btn-sm" onclick="ubMonatWechsel(-1)">‹</button><strong>${ub.monat.toLocaleDateString('de-DE',{month:'long',year:'numeric'})}</strong><button class="btn btn-sm" onclick="ubMonatWechsel(1)">›</button></div><div class="ub-cal">`;
+  ['Mo','Di','Mi','Do','Fr','Sa','So'].forEach(d=>{h+=`<div class="kopf">${d}</div>`;});
+  for(let i=0;i<offset;i++)h+='<div class="ub-tag leer"></div>';
+  for(let d=1;d<=tage;d++){
+    const k=y+'-'+String(mo+1).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+    const es=proTag[k]||[];
+    const pts=es.slice(0,6).map(e=>`<span class="ub-pt" style="background:${e.platzhalter?'transparent;border:2px solid '+UB_TYP[e.typ].farbe:UB_TYP[e.typ].farbe}"></span>`).join('');
+    h+=`<div class="ub-tag${k===heute?' heute':''}${k===ub.auswahl?' sel':''}" onclick="ubTagWaehlen('${k}')"><span style="font-weight:${es.length?'700':'400'}">${d}</span><div class="pt">${pts}</div></div>`;
+  }
+  h+='</div>';
+  h+='<div style="font-size:11px;color:#6c757d;margin-top:8px;display:flex;gap:12px;flex-wrap:wrap">'+Object.keys(UB_TYP).map(k=>`<span><span class="ub-pt" style="background:${UB_TYP[k].farbe}"></span> ${UB_TYP[k].label}</span>`).join('')+'<span><span class="ub-pt" style="border:2px solid #198754"></span> Termin noch offen</span></div>';
+  // Detail: gewaehlter Tag, sonst Termine des Monats
+  const liste=ub.auswahl?(proTag[ub.auswahl]||[]):events.filter(e=>e.ts.getFullYear()===y&&e.ts.getMonth()===mo);
+  const titel=ub.auswahl?new Date(ub.auswahl+'T12:00:00').toLocaleDateString('de-DE',{weekday:'long',day:'2-digit',month:'long'}):'Alle Termine im Monat';
+  h+=`<div style="margin-top:12px"><div style="font-size:13px;font-weight:600;margin-bottom:4px">${titel}</div>${liste.length?liste.map(e=>ubEventHtml(e,!ub.auswahl)).join(''):'<div style="font-size:13px;color:#6c757d;padding:8px 0">Keine Termine.</div>'}</div>`;
+  return h;
+}
+
+function ubAgendaHtml(events){
+  if(!events.length)return '<div style="font-size:13px;color:#6c757d">Keine anstehenden Termine.</div>';
+  let h='',tag='';
+  events.slice(0,80).forEach(e=>{
+    const k=ubTag(e.ts);
+    if(k!==tag){
+      tag=k;
+      h+=`<div style="font-size:12px;font-weight:700;color:#0046AD;margin-top:12px;border-bottom:2px solid #dbeafe;padding-bottom:2px">${e.ts.toLocaleDateString('de-DE',{weekday:'long',day:'2-digit',month:'long'})} <span style="font-weight:400;color:#6c757d">· ${ubInTagen(e.ts)}</span></div>`;
+    }
+    h+=ubEventHtml(e,false);
+  });
+  return h;
+}
+
+async function renderUeberblick(nurAnsicht){
+  const el=document.getElementById('ueberblick-content');
+  if(!el||!currentUser)return;
+  if(!nurAnsicht||!window._ub.daten)el.innerHTML='<div class="loading"><div class="spinner"></div></div>';
+  try{
+    const d=(nurAnsicht&&window._ub.daten)?window._ub.daten:await ladeUeberblickDaten();
+    const ub=window._ub;
+    const todoHtml=d.todos.length
+      ?d.todos.map(t=>`<div class="ub-todo ${t.farbe}"><div style="flex:1;min-width:160px"><div style="font-size:13px;font-weight:600">${t.titel}</div><div style="font-size:12px;color:#495057">${t.text}</div></div><button class="btn btn-sm" onclick="ubZumSpiel('${t.gid}')">${t.btn}</button></div>`).join('')
+      :'<div style="font-size:13px;color:#0a3622;background:#d1e7dd;border-radius:8px;padding:12px">Alles erledigt – im Moment ist nichts offen. 🎉</div>';
+    const seg=(a,txt)=>`<button class="${ub.ansicht===a?'active':''}" onclick="ubSetAnsicht('${a}')" style="${a==='monat'?'border-radius:6px 0 0 6px':'border-radius:0 6px 6px 0;margin-left:-1.5px'}">${txt}</button>`;
+    el.innerHTML=`<div class="ub-grid">
+      <div class="ub-box"><div style="font-size:15px;font-weight:600;margin-bottom:10px">Das steht für dich an</div>${todoHtml}</div>
+      <div class="ub-box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px"><div style="font-size:15px;font-weight:600">Termine</div><div class="ub-seg" style="display:flex">${seg('monat','Monat')}${seg('agenda','Agenda')}</div></div>${ub.ansicht==='monat'?ubMonatHtml(d.events):ubAgendaHtml(d.events)}</div>
+    </div>`;
+    const badge=document.getElementById('ub-nav-badge');
+    if(badge)badge.innerHTML=d.offen>0?`<span class="ub-badge">${d.offen}</span>`:'';
+  }catch(e){
+    el.innerHTML='<div class="error-box">Überblick konnte nicht geladen werden: '+e.message+'</div>';
+  }
+}
+
+// Hinweis direkt nach dem Login: wie viele Spiele sind noch nicht entschieden?
+async function pruefeLoginHinweis(){
+  try{
+    if(!currentUser||window._ub.bannerGezeigt)return;
+    window._ub.bannerGezeigt=true;
+    const d=await ladeUeberblickDaten();
+    const badge=document.getElementById('ub-nav-badge');
+    if(badge)badge.innerHTML=d.offen>0?`<span class="ub-badge">${d.offen}</span>`:'';
+    const offene=d.todos.filter(t=>t.prio<=1);
+    if(!offene.length)return;
+    const main=document.querySelector('.app-main');
+    if(!main||document.getElementById('login-banner'))return;
+    const b=document.createElement('div');
+    b.id='login-banner';
+    b.style.cssText='background:#fff3cd;border:1px solid #ffe69c;color:#664d03;border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:13px';
+    const zeilen=offene.slice(0,3).map(t=>`<div style="margin-top:4px"><strong>${t.titel}</strong>: ${t.text}</div>`).join('');
+    b.innerHTML=`<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div style="flex:1"><strong>${offene.length===1?'Du hast bei 1 Spiel noch nicht entschieden.':'Du musst bei '+offene.length+' Spielen noch etwas tun.'}</strong>${zeilen}${offene.length>3?'<div style="margin-top:4px">… und '+(offene.length-3)+' weitere</div>':''}<div style="margin-top:8px"><button class="btn btn-sm btn-primary" onclick="document.getElementById(\'login-banner\').remove();showTab(\'ueberblick\',document.getElementById(\'ub-nav-btn\'))">Zum Überblick</button> <button class="btn btn-sm" onclick="document.getElementById(\'login-banner\').remove()">Später</button></div></div><button onclick="document.getElementById(\'login-banner\').remove()" style="border:none;background:transparent;font-size:18px;cursor:pointer;color:#664d03">×</button></div>`;
+    main.insertBefore(b,main.firstChild);
+  }catch(e){}
+}
+
 // ── Kalender-Einladungen (Opt-in pro Mitglied und Spiel) ──
 function kalenderEffektiv(gid){
   const a=(window._kalAbos||{})[String(gid)];
@@ -1917,7 +2116,8 @@ function showTab(t,btn){
   document.querySelectorAll('.nav-inner button').forEach(b=>b.classList.remove('active'));
   document.getElementById('tab-'+t).classList.add('active');
   if(btn)btn.classList.add('active');
-  if(t==='karten')
+  const mainEl=document.querySelector('.app-main');if(mainEl)mainEl.classList.toggle('wide',t==='ueberblick');
+  if(t==='ueberblick')renderUeberblick();
   if(t==='stats')renderStats();
   if(t==='profil')renderProfile();
   if(t==='info')renderInfo('regeln');
