@@ -3703,7 +3703,13 @@ async function erstelleZuteilungsvorschlag(bewId, heimspiel){
   // Nummer geht nicht in die Bewerbung, also stehen dem OFC entsprechend weniger Karten zur Verfuegung.
   const maxKartenRoh = bew.max_karten || 99;
   const ohneOfcAnzahl = (decs||[]).filter(d=>d.entscheidung==='behalten_ohne'&&d.mitglied&&d.mitglied.hsv_mitglied).length;
-  const maxKarten = Math.max(0,maxKartenRoh-ohneOfcAnzahl);
+  // Zusaetzliche Obergrenze: Pro HSV-Mitgliedsnummer in der Bewerbung gibt es hoechstens EINE Karte.
+  // Der OFC kann also nie mehr Karten bekommen, als er HSV-Mitglieder hat, die in die Bewerbung gehen
+  // (alle HSV-Mitglieder ausser "Ohne OFC"), auch wenn der HSV bis zu max_karten anbietet.
+  const hsvMitgliederAnzahl = allMembers.filter(m=>m.hsv_mitglied&&m.status!=='ausstehend').length;
+  const nummernInBewerbung = Math.max(0,hsvMitgliederAnzahl-ohneOfcAnzahl);
+  const maxKarten = Math.max(0,Math.min(maxKartenRoh-ohneOfcAnzahl,nummernInBewerbung));
+  const poolDurchNummernBegrenzt = (maxKartenRoh-ohneOfcAnzahl)>nummernInBewerbung;
   let verfuegbar = maxKarten;
   const vorschlag = [];
 
@@ -3781,7 +3787,7 @@ async function erstelleZuteilungsvorschlag(bewId, heimspiel){
   // Vorbelegung: Abgeber = -1 (gibt Karte ab, Nummer in Bewerbung, kein VVK-Kauf), alle anderen 0
   rest.forEach(r=>{if(r.entscheidung==='abgeben')r.anzahl=-1;rows.push(r);});
 
-  let html='<div style="font-size:13px;font-weight:500;margin-bottom:10px">Zuteilungsvorschlag – alle Mitglieder ('+maxKarten+' Karten im Pool'+(ohneOfcAnzahl?' = '+maxKartenRoh+' max. − '+ohneOfcAnzahl+' behalten ohne OFC':'')+')</div>';
+  let html='<div style="font-size:13px;font-weight:500;margin-bottom:10px">Zuteilungsvorschlag – alle Mitglieder ('+maxKarten+' Karten im Pool'+(poolDurchNummernBegrenzt?' – begrenzt durch '+nummernInBewerbung+' HSV-Mitgliedsnummern, der HSV bietet bis zu '+maxKartenRoh:(ohneOfcAnzahl?' = '+maxKartenRoh+' max. − '+ohneOfcAnzahl+' behalten ohne OFC':''))+')</div>';
   html+='<div style="font-size:11px;color:#6c757d;margin-bottom:10px">Karten nach Spieltyp: '+(heimspiel?'Heimspiel':'Auswärtsspiel')+'. Zahl pro Person:<br><strong>+1</strong> = bekommt eine Karte · <strong>0</strong> = nicht in der Bewerbung (kauft ggf. selbst im VVK) · <strong>−1</strong> = gibt die Karte für andere ab, Nummer ist in der Bewerbung (darf nicht im VVK kaufen)</div>';
 
   rows.forEach((v,idx)=>{
