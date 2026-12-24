@@ -3706,7 +3706,7 @@ async function erstelleZuteilungsvorschlag(bewId, heimspiel){
   // Zusaetzliche Obergrenze: Pro HSV-Mitgliedsnummer in der Bewerbung gibt es hoechstens EINE Karte.
   // Der OFC kann also nie mehr Karten bekommen, als er HSV-Mitglieder hat, die in die Bewerbung gehen
   // (alle HSV-Mitglieder ausser "Ohne OFC"), auch wenn der HSV bis zu max_karten anbietet.
-  const hsvMitgliederAnzahl = allMembers.filter(m=>m.hsv_mitglied&&m.status!=='ausstehend').length;
+  const hsvMitgliederAnzahl = allMembers.filter(m=>m.hsv_mitglied&&m.typ!=='admin'&&m.status!=='ausstehend').length;
   const nummernInBewerbung = Math.max(0,hsvMitgliederAnzahl-ohneOfcAnzahl);
   const maxKarten = Math.max(0,Math.min(maxKartenRoh-ohneOfcAnzahl,nummernInBewerbung));
   const poolDurchNummernBegrenzt = (maxKartenRoh-ohneOfcAnzahl)>nummernInBewerbung;
