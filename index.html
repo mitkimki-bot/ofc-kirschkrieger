@@ -1458,14 +1458,14 @@ const UB_TYP={
 async function ladeUeberblickDaten(){
   const jetzt=new Date();
   const spiele=apiGames.filter(g=>g.status!=='FINISHED'&&(new Date(g.datum_iso).getTime()+3*3600000)>jetzt.getTime());
-  const{data:bews}=await sb.from('hsv_bewerbungen').select('spiel_api_id,bewerbungsfrist,status').in('status',['offen','beantragt','keine_ofc','zugeteilt','abgelaufen']);
+  const{data:bews}=await sb.from('hsv_bewerbungen').select('id,gegner,spiel_api_id,bewerbungsfrist,status').in('status',['offen','beantragt','keine_ofc','zugeteilt','abgelaufen']);
   const rang={zugeteilt:4,beantragt:3,offen:2,keine_ofc:1,abgelaufen:0};
   const bewMap={};
   (bews||[]).forEach(b=>{if(!b.spiel_api_id)return;const a=bewMap[b.spiel_api_id];if(!a||(rang[b.status]||0)>=(rang[a.status]||0))bewMap[b.spiel_api_id]=b;});
   const{data:decs}=await sb.from('kartenentscheidungen').select('*').eq('mitglied_id',currentUser.id);
   const decMap={};(decs||[]).forEach(d=>{decMap[String(d.spiel_api_id||d.spiel_id)]=d;});
 
-  const events=[],todos=[];
+  const events=[];let todos=[];
   spiele.forEach(g=>{
     const gid=String(g.api_id);
     const titel=g.heimteam==='Hamburger SV'?'HSV – '+g.gastteam:g.heimteam+' – HSV';
@@ -1498,6 +1498,26 @@ async function ladeUeberblickDaten(){
     }
   });
   events.sort((a,b)=>a.ts-b.ts);
+  // Admin: statt der Mitglieder-Aufgaben nur die Admin-Aufgaben (Bewerbung versenden, 48-h-Fenster abgelaufen)
+  if(currentUser.typ==='admin'){
+    todos=[];
+    let adm=[];
+    try{const r=await sb.from('kartenentscheidungen').select('spiel_api_id,spiel_id,aenderbar_bis').eq('vom_admin',true);adm=r.data||[];}catch(e){}
+    const gehe="showTab('bewerbungen',document.getElementById('hsv-karten-nav-btn'))";
+    (bews||[]).forEach(b=>{
+      if(b.status!=='offen'||!b.bewerbungsfrist)return;
+      const hsvFrist=new Date(b.bewerbungsfrist);
+      if(hsvFrist<=jetzt)return;
+      const intern=interneFrist(b.bewerbungsfrist);
+      const fest=adm.filter(d=>String(d.spiel_api_id||d.spiel_id)===String(b.spiel_api_id)&&d.aenderbar_bis&&new Date(d.aenderbar_bis)<=jetzt).length;
+      const festTxt=fest?' · '+fest+' vom Admin/automatisch eingetragene Wahl'+(fest>1?'en':'')+' jetzt fest (48-h-Fenster abgelaufen)':'';
+      if(intern<=jetzt){
+        todos.push({prio:0,sort:intern.getTime(),farbe:'rot',gid:'',onclick:gehe,titel:'HSV vs. '+b.gegner,text:'Interne Frist abgelaufen ('+ubDatum(intern)+') – Bewerbung jetzt versenden'+festTxt,btn:'Zur Bewerbung'});
+      }else if(fest){
+        todos.push({prio:1,sort:intern.getTime(),farbe:'gelb',gid:'',onclick:gehe,titel:'HSV vs. '+b.gegner,text:fest+' vom Admin/automatisch eingetragene Wahl'+(fest>1?'en':'')+' jetzt fest (48-h-Fenster abgelaufen). Interne Frist: '+ubDatum(intern)+' ('+ubInTagen(intern)+')',btn:'Zur Bewerbung'});
+      }
+    });
+  }
   todos.sort((a,b)=>a.prio-b.prio||a.sort-b.sort);
   window._ub.daten={events,todos,offen:todos.filter(t=>t.prio<=1).length};
   return window._ub.daten;
@@ -1574,7 +1594,7 @@ async function renderUeberblick(nurAnsicht){
     const d=(nurAnsicht&&window._ub.daten)?window._ub.daten:await ladeUeberblickDaten();
     const ub=window._ub;
     const todoHtml=d.todos.length
-      ?d.todos.map(t=>`<div class="ub-todo ${t.farbe}"><div style="flex:1;min-width:160px"><div style="font-size:13px;font-weight:600">${t.titel}</div><div style="font-size:12px;color:#495057">${t.text}</div></div><button class="btn btn-sm" onclick="ubZumSpiel('${t.gid}')">${t.btn}</button></div>`).join('')
+      ?d.todos.map(t=>`<div class="ub-todo ${t.farbe}"><div style="flex:1;min-width:160px"><div style="font-size:13px;font-weight:600">${t.titel}</div><div style="font-size:12px;color:#495057">${t.text}</div></div><button class="btn btn-sm" onclick="${t.onclick||"ubZumSpiel('"+t.gid+"')"}">${t.btn}</button></div>`).join('')
       :'<div style="font-size:13px;color:#0a3622;background:#d1e7dd;border-radius:8px;padding:12px">Alles erledigt – im Moment ist nichts offen. 🎉</div>';
     const seg=(a,txt)=>`<button class="${ub.ansicht===a?'active':''}" onclick="ubSetAnsicht('${a}')" style="${a==='monat'?'border-radius:6px 0 0 6px':'border-radius:0 6px 6px 0;margin-left:-1.5px'}">${txt}</button>`;
     el.innerHTML=`<div class="ub-grid">
@@ -1641,7 +1661,7 @@ async function pruefeLoginHinweis(){
     b.id='login-banner';
     b.style.cssText='background:#fff3cd;border:1px solid #ffe69c;color:#664d03;border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:13px';
     const zeilen=offene.slice(0,3).map(t=>`<div style="margin-top:4px"><strong>${t.titel}</strong>: ${t.text}</div>`).join('');
-    b.innerHTML=`<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div style="flex:1"><strong>${offene.length===1?'Du hast bei 1 Spiel noch nicht entschieden.':'Du musst bei '+offene.length+' Spielen noch etwas tun.'}</strong>${zeilen}${offene.length>3?'<div style="margin-top:4px">… und '+(offene.length-3)+' weitere</div>':''}<div style="margin-top:8px"><button class="btn btn-sm btn-primary" onclick="document.getElementById(\'login-banner\').remove();showTab(\'ueberblick\',document.getElementById(\'ub-nav-btn\'))">Zum Überblick</button> <button class="btn btn-sm" onclick="document.getElementById(\'login-banner\').remove()">Später</button></div></div><button onclick="document.getElementById(\'login-banner\').remove()" style="border:none;background:transparent;font-size:18px;cursor:pointer;color:#664d03">×</button></div>`;
+    b.innerHTML=`<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div style="flex:1"><strong>${currentUser.typ==='admin'?(offene.length===1?'Als Admin gibt es 1 Aufgabe:':'Als Admin gibt es '+offene.length+' Aufgaben:'):(offene.length===1?'Du hast bei 1 Spiel noch nicht entschieden.':'Du musst bei '+offene.length+' Spielen noch etwas tun.')}</strong>${zeilen}${offene.length>3?'<div style="margin-top:4px">… und '+(offene.length-3)+' weitere</div>':''}<div style="margin-top:8px"><button class="btn btn-sm btn-primary" onclick="document.getElementById(\'login-banner\').remove();showTab(\'ueberblick\',document.getElementById(\'ub-nav-btn\'))">Zum Überblick</button> <button class="btn btn-sm" onclick="document.getElementById(\'login-banner\').remove()">Später</button></div></div><button onclick="document.getElementById(\'login-banner\').remove()" style="border:none;background:transparent;font-size:18px;cursor:pointer;color:#664d03">×</button></div>`;
     main.insertBefore(b,main.firstChild);
   }catch(e){}
 }
